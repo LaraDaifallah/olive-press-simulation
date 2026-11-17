@@ -1,0 +1,28 @@
+# Build outputs
+*.o
+*.a
+*.so
+*.out
+test_stages
+olive_press
+supervisor
+reception
+cleaning
+washing
+crushing
+malaxation
+pressing
+qc
+gui
+
+# Runtime files
+*.log
+/tmp/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+*~
+.#*
+.DS_Store
