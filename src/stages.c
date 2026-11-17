@@ -55,6 +55,7 @@ int stage_reception(Container *c, Batch *b, int batch_id, const Config *cfg)
     b->container_id = c->id;
     b->initial_kg   = chunk;
     b->weight_kg    = chunk;
+    b->start_ms     = now_ms();           /* latency starts here */
 
     simulate_work(STAGE_RECEPTION, b, cfg);
     return 1;
@@ -107,4 +108,5 @@ void stage_pressing(Batch *b, const Config *cfg)
     b->weight_kg    = 0.0f;                 /* nothing left as paste */
 
     simulate_work(STAGE_PRESSING, b, cfg);
+    b->end_ms = now_ms();                   /* latency ends here */
 }

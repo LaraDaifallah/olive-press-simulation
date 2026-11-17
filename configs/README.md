@@ -3,8 +3,12 @@
 User-defined values and ranges, loaded at run time:
 
 ```
-./olive_press configs/default.txt
+./supervisor configs/default.txt
 ```
 
-The format and key names are agreed on by the team in the first meeting.
-Key names should follow the field names of `Config` in `src/common.h`.
+- Format: `KEY = value` or `KEY = min-max`; lines starting with `#` are comments.
+- Every key maps to a field of `Config` in `src/common.h` (see the comment next to each field).
+- `<STAGE>` is one of `RECEPTION`, `CLEANING`, `WASHING`, `CRUSHING`, `MALAXATION`, `PRESSING`.
+- A missing `<STAGE>_WORKERS` key means 1 worker.
+
+Add new files here for testing (e.g. `fast.txt` for quick runs, `faulty.txt` with a high fault probability).

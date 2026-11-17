@@ -40,8 +40,8 @@ int main(void)
     seed_random();
     test_config(&cfg);
 
-    printf("%-5s %-4s %8s %8s %8s %8s %8s %9s\n",
-           "Batch", "Cont", "In(kg)", "Paste", "Oil", "VegWat", "Pomace", "P(bar)");
+    printf("%-5s %-4s %8s %8s %8s %8s %8s %9s %11s\n",
+           "Batch", "Cont", "In(kg)", "Paste", "Oil", "VegWat", "Pomace", "P(bar)", "Latency(ms)");
 
     for (int k = 0; k < cfg.num_containers; k++) {
         container_init(&cont, k, &cfg);
@@ -55,10 +55,10 @@ int main(void)
             float paste = b.weight_kg;
             stage_pressing(&b, &cfg);
 
-            printf("%-5d %-4d %8.2f %8.2f %8.2f %8.2f %8.2f %9.1f\n",
+            printf("%-5d %-4d %8.2f %8.2f %8.2f %8.2f %8.2f %9.1f %11.0f\n",
                    b.id, b.container_id, b.initial_kg, paste,
                    b.oil_kg, b.veg_water_kg, b.pomace_kg,
-                   b.pressure_bar[STAGE_PRESSING]);
+                   b.pressure_bar[STAGE_PRESSING], b.end_ms - b.start_ms);
             total_oil += b.oil_kg;
         }
         printf("-- container %d empty -> belt stops --\n", k);

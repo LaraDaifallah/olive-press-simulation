@@ -15,4 +15,6 @@ float rand_float(FloatRange r);   /* uniform in [min, max]                */
 
 const char *stage_name(StageId s);
 
+double now_ms(void);              /* current time in milliseconds (wall clock) */
+
 #endif /* UTILS_H */

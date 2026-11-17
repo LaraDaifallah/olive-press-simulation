@@ -27,6 +27,13 @@ float rand_float(FloatRange r)
     return r.min + (r.max - r.min) * ((float) rand() / (float) RAND_MAX);
 }
 
+double now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);   /* same clock in every process */
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
 const char *stage_name(StageId s)
 {
     static const char *names[NUM_STAGES] = {

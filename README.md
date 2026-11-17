@@ -41,7 +41,7 @@ We measure **latency**, **throughput** and **speedup**, and compare the measured
 | 7 | Quality Control | Monitors temperature, pressure, processing time, production status |
 | 8 | Supervisor | Starts everything, handles signals, logs events, safe shutdown |
 
-## Communication (initial plan – to be confirmed)
+## Communication
 
 | Between | Mechanism | Why |
 |---|---|---|
@@ -51,6 +51,113 @@ We measure **latency**, **throughput** and **speedup**, and compare the measured
 | Quality Control → Supervisor | **Signal + pipe** | Signal for urgency, pipe for the details |
 | Quality Control → GUI | **FIFO** | GUI can be a separate program |
 | Supervisor ↔ all | **Signals** (`SIGINT`, `SIGCHLD`, `SIGALRM`, `SIGTERM`) | Control and shutdown |
+
+---
+
+## Team contract (interfaces)
+
+Everything that crosses from one member's code to another's is fixed here and in [`src/common.h`](src/common.h).
+**Use the macros from `common.h`, never raw values** (e.g. `FIFO_QC`, not `"/tmp/olive_qc_fifo"`). If something must change, agree with the team first, then update `common.h` and this section in the same commit.
+
+### 1. Process arguments
+
+The Supervisor starts every process with `fork()` + `exec()` and passes:
+
+```
+./reception   <config_file> <out_fd> <cleaning_pid>
+./cleaning    <config_file> <in_fd>  <out_fd>
+./washing     <config_file> <in_fd>  <out_fd>
+./crushing    <config_file> <in_fd>  <out_fd>
+./malaxation  <config_file> <in_fd>  <out_fd>
+./pressing    <config_file> <in_fd>  <out_fd>
+./qc          <config_file> <alarm_fd>
+./gui         <config_file>
+```
+
+| Argument | Meaning |
+|---|---|
+| `config_file` | Every process loads the config itself |
+| `in_fd` / `out_fd` | Pipe ends to read from / write to (as numbers, `atoi()`) |
+| `cleaning_pid` | Reception needs it to send the belt signals → the Supervisor forks **Cleaning before Reception** |
+| `alarm_fd` | Pipe end QC writes `AlarmMsg` to (read by the Supervisor) |
+
+- Pressing's `out_fd` goes back to the **Supervisor**, which collects finished batches for the final report.
+- FIFO names are not passed: everyone opens `FIFO_QC` / `FIFO_GUI` from `common.h`.
+- With several workers for one stage (`<STAGE>_WORKERS`), all workers get the **same** `in_fd` and `out_fd`. A `Batch` is smaller than `PIPE_BUF`, so each `read`/`write` moves one whole batch.
+
+### 2. Signals
+
+| Macro | Signal | From → To | Meaning |
+|---|---|---|---|
+| `SIG_BELT_STOP` | `SIGUSR1` | Reception → Cleaning | Container empty, belt stopped: pause |
+| `SIG_BELT_RESUME` | `SIGUSR2` | Reception → Cleaning | Belt rotating again: continue |
+| `SIG_QC_ALARM` | `SIGUSR1` | QC → Supervisor | Alarm: read one `AlarmMsg` from the alarm pipe |
+| `SIG_SHUTDOWN` | `SIGTERM` | Supervisor → all | Exit cleanly |
+| – | `SIGINT` | User (Ctrl+C) → Supervisor | Stop the simulation |
+| – | `SIGALRM` | `alarm()` → Supervisor | `SIM_DURATION_SEC` is over |
+| – | `SIGCHLD` | Kernel → Supervisor | A child process died |
+
+> ⚠️ Ctrl+C sends `SIGINT` to **every** process in the terminal. All children must call `signal(SIGINT, SIG_IGN);` so only the Supervisor decides, then it sends `SIG_SHUTDOWN`.
+
+### 3. FIFOs
+
+| Macro | Path | Writers → Reader | Message |
+|---|---|---|---|
+| `FIFO_QC` | `/tmp/olive_qc_fifo` | 6 stages → Quality Control | `Batch` |
+| `FIFO_GUI` | `/tmp/olive_gui_fifo` | Quality Control → GUI | `GuiStatus` |
+
+The Supervisor creates them with `mkfifo()` before forking and removes them with `unlink()` at shutdown.
+
+### 4. Messages (`common.h`)
+
+| Struct | Goes through | Content |
+|---|---|---|
+| `Batch` | stage pipes, `FIFO_QC`, Pressing → Supervisor | weights, outputs, temperature/pressure/time per stage, `start_ms`/`end_ms` for latency |
+| `AlarmMsg` | QC → Supervisor pipe | batch, stage, alarm type, bad value |
+| `GuiStatus` | `FIFO_GUI` | state of each stage, current batch, totals, latency, throughput |
+
+`_Static_assert` in `common.h` guarantees every message fits in `PIPE_BUF`, so writes from several processes never mix.
+
+### 5. Config file
+
+`KEY = value` or `KEY = min-max`, `#` for comments. Full list with defaults: [`configs/default.txt`](configs/default.txt). Each key is written next to its field in `Config`.
+
+### 6. Skeleton of a stage process
+
+All the processing logic is ready in `src/stages.c`. A stage process only wraps it with I/O:
+
+```c
+int main(int argc, char *argv[])
+{
+    Config cfg;
+    Batch  b;
+
+    signal(SIGINT, SIG_IGN);              /* only the Supervisor handles Ctrl+C */
+    seed_random();                        /* different random numbers per process */
+    load_config(argv[1], &cfg);           /* config parser */
+
+    int in_fd  = atoi(argv[2]);
+    int out_fd = atoi(argv[3]);
+    int qc_fd  = open(FIFO_QC, O_WRONLY);
+
+    /* read until the previous stage closes its pipe (EOF) */
+    while (read(in_fd, &b, sizeof(Batch)) == sizeof(Batch)) {
+        stage_crushing(&b, &cfg);                 /* ready-made logic */
+        write(qc_fd,  &b, sizeof(Batch));         /* copy to Quality Control */
+        write(out_fd, &b, sizeof(Batch));         /* send to next stage */
+    }
+
+    close(out_fd);                        /* next stage gets EOF and finishes too */
+    close(qc_fd);
+    return 0;
+}
+```
+
+### 7. Normal end = the pipeline drains itself
+
+When Reception has emptied all containers it closes its `out_fd`. Cleaning gets EOF, leaves its loop and closes its own `out_fd`, and so on down to Pressing. The Supervisor gets EOF from Pressing, prints the report and shuts down QC and the GUI.
+
+> ⚠️ EOF only arrives when **every** copy of a pipe's write end is closed. After `fork()`, each process (and the Supervisor) must `close()` every pipe end it does not use, otherwise the pipeline never ends.
 
 ---
 
@@ -70,12 +177,13 @@ We measure **latency**, **throughput** and **speedup**, and compare the measured
 ```
 olive-press-simulation/
 ├── src/
-│   ├── common.h      # shared structs: Batch, Config, Container  (team contract!)
-│   ├── utils.c/.h    # random numbers in a range, stage names
+│   ├── common.h      # TEAM CONTRACT: structs, messages, signal & FIFO names
+│   ├── utils.c/.h    # random numbers in a range, stage names, now_ms()
 │   └── stages.c/.h   # processing logic of the 6 stages (no IPC)
 ├── tests/
 │   └── test_stages.c # runs all stages in one process to check the logic
-├── configs/          # run-time config files
+├── configs/
+│   └── default.txt   # all config keys with default values
 ├── docs/             # assignment, design notes
 └── Makefile
 ```
@@ -94,6 +202,7 @@ make clean
 ## Status
 
 - [x] Stage logic (Reception … Pressing) with a single-process test
+- [x] Team contract: messages, signals, FIFOs, process arguments, config keys
 - [ ] Config parser
 - [ ] Stage processes + pipes
 - [ ] Supervisor (fork/exec, signals, shutdown)
