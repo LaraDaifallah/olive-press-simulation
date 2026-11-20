@@ -190,6 +190,18 @@ olive-press-simulation/
 
 ## Build & run
 
+Safiya's performance module is available in `src/performance.c/.h`.
+Run `make test_performance && ./test_performance` on Linux for its unit tests.
+Integration instructions and metric definitions: `docs/safiya-performance.md`.
+Fault helpers, OpenMP summary, tests and benchmark are also available.
+See `docs/safiya-course-guide.md` for course-example references, Ubuntu commands,
+integration hooks and remaining work. Run `make test` for all current tests.
+Optional stage/material/equipment-reading and isolated IPC fixtures:
+`make test_extended`. Coverage and pending team integration cases are listed in
+`docs/safiya-stage-ipc-matrix.md`.
+Optional configuration/completion validation and its integration boundaries are
+described in `docs/robustness-plan.md`; its new tests also run in `make test_extended`.
+
 ```bash
 make            # builds test_stages
 ./test_stages   # runs every batch through the 6 stages (no IPC yet)
