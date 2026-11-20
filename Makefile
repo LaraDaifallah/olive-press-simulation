@@ -43,6 +43,20 @@ test_ipc_edges: tests/test_ipc_edges.c src/common.h
 test_validation: tests/test_validation.c src/input_validation.c src/input_validation.h src/common.h
 	$(CC) $(CFLAGS) -o $@ tests/test_validation.c src/input_validation.c $(LDLIBS)
 
+test_fault_policy: tests/test_fault_policy.c src/fault_policy.c src/fault_policy.h src/common.h
+	$(CC) $(CFLAGS) -o $@ tests/test_fault_policy.c src/fault_policy.c $(LDLIBS)
+
+test_managed_shutdown: tests/test_managed_shutdown.c src/managed_shutdown.c src/managed_shutdown.h
+	$(CC) $(CFLAGS) -o $@ tests/test_managed_shutdown.c src/managed_shutdown.c $(LDLIBS)
+
+demo_fault_handling: tests/demo_fault_handling.c src/fault_policy.c src/managed_shutdown.c src/fault_policy.h src/managed_shutdown.h src/common.h
+	$(CC) $(CFLAGS) -o $@ tests/demo_fault_handling.c src/fault_policy.c src/managed_shutdown.c $(LDLIBS)
+
+test_handling: test_fault_policy test_managed_shutdown demo_fault_handling
+	./test_fault_policy
+	./test_managed_shutdown
+	./demo_fault_handling
+
 test_extended: test test_olive_edges test_ipc_edges test_validation
 	./test_olive_edges
 	./test_ipc_edges
@@ -65,6 +79,6 @@ debug: CFLAGS += -D_DEBUG_
 debug: clean all
 
 clean:
-	$(RM) src/*.o tests/*.o $(BIN) benchmark_summary test_olive_edges test_ipc_edges test_validation
+	$(RM) src/*.o tests/*.o $(BIN) benchmark_summary test_olive_edges test_ipc_edges test_validation test_fault_policy test_managed_shutdown demo_fault_handling
 
-.PHONY: all clean debug test test_extended
+.PHONY: all clean debug test test_extended test_handling
