@@ -26,3 +26,6 @@ gui
 *~
 .#*
 .DS_Store
+
+# Test stubs
+stubs/
