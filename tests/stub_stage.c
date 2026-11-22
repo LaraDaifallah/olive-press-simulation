@@ -71,13 +71,14 @@ static void qc(int alarm_fd)
 {
     Batch b;
     AlarmMsg a;
-    int n = 0;
+    int n = 0;          /* alarms raised */
     int qc_fd = open(FIFO_QC, O_RDONLY);
 
     if (qc_fd == -1) { perror("stub qc: open FIFO_QC"); exit(2); }
 
     while (read(qc_fd, &b, sizeof(Batch)) == sizeof(Batch)) {
-        if (b.stage == STAGE_RECEPTION && ++n % 3 == 0 && getenv("STUB_ALARMS")) {
+        if (b.stage == STAGE_RECEPTION && getenv("STUB_ALARMS")) {
+            n++;
             a.batch_id = b.id;
             a.stage    = STAGE_MALAXATION;
             a.type     = ALARM_TEMPERATURE;
