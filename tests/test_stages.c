@@ -19,13 +19,13 @@ static void test_config(Config *c)
         c->temp_c[s]        = (FloatRange){ 18, 25 };
         c->pressure_bar[s]  = (FloatRange){ 1, 2 };
     }
-    c->temp_c[STAGE_MALAXATION]       = (FloatRange){ 25, 30 };
+    c->temp_c[STAGE_MALAXATION]       = (FloatRange){ 18, 27 };
     c->pressure_bar[STAGE_PRESSING]   = (FloatRange){ 100, 400 };
 
     c->debris_pct     = (FloatRange){ 1, 3 };
     c->wash_loss_pct  = (FloatRange){ 0.5f, 1 };
     c->water_per_kg   = (FloatRange){ 0.2f, 0.5f };
-    c->oil_pct        = (FloatRange){ 15, 22 };
+    c->oil_pct        = (FloatRange){ 12, 18 };
     c->veg_water_pct  = (FloatRange){ 40, 50 };
 }
 
