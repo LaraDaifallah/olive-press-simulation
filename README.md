@@ -64,7 +64,7 @@ Everything that crosses from one member's code to another's is fixed here and in
 The Supervisor starts every process with `fork()` + `exec()` and passes:
 
 ```
-./reception   <config_file> <out_fd> <cleaning_pid>
+./reception   <config_file> <out_fd> <cleaning_pid> [more cleaning pids]
 ./cleaning    <config_file> <in_fd>  <out_fd>
 ./washing     <config_file> <in_fd>  <out_fd>
 ./crushing    <config_file> <in_fd>  <out_fd>
@@ -78,7 +78,7 @@ The Supervisor starts every process with `fork()` + `exec()` and passes:
 |---|---|
 | `config_file` | Every process loads the config itself |
 | `in_fd` / `out_fd` | Pipe ends to read from / write to (as numbers, `atoi()`) |
-| `cleaning_pid` | Reception needs it to send the belt signals → the Supervisor forks **Cleaning before Reception** |
+| `cleaning_pid` | Reception needs it to send the belt signals → the Supervisor forks **Cleaning before Reception**. With several Cleaning workers, pass every pid |
 | `alarm_fd` | Pipe end QC writes `AlarmMsg` to (read by the Supervisor) |
 
 - Pressing's `out_fd` goes back to the **Supervisor**, which collects finished batches for the final report.
@@ -179,22 +179,25 @@ olive-press-simulation/
 ├── src/
 │   ├── common.h      # TEAM CONTRACT: structs, messages, signal & FIFO names
 │   ├── utils.c/.h    # random numbers in a range, stage names, now_ms()
-│   └── stages.c/.h   # processing logic of the 6 stages (no IPC)
+│   ├── stages.c/.h   # processing logic of the 6 stages (no IPC)
+│   ├── config.c/.h   # config file parser: load_config()
+│   ├── stage_runner.c/.h  # IPC wrapper shared by the stage processes
+│   └── reception.c, cleaning.c, ... pressing.c  # main() of each stage process
 ├── tests/
 │   └── test_stages.c # runs all stages in one process to check the logic
 ├── configs/
 │   └── default.txt   # all config keys with default values
-├── docs/             # assignment, design notes
+├── docs/             # assignment, design notes (stages.md = stage processes guide)
 └── Makefile
 ```
 
 ## Build & run
 
 ```bash
-make            # builds test_stages
-./test_stages   # runs every batch through the 6 stages (no IPC yet)
+make            # builds test_stages and the 6 stage programs
+./test_stages   # stage logic only, one process
 make debug      # adds -D_DEBUG_ for the instructor's gdb method
-make clean
+make clean      # always run after `make debug`, before a normal build
 ```
 
 ---
@@ -203,8 +206,8 @@ make clean
 
 - [x] Stage logic (Reception … Pressing) with a single-process test
 - [x] Team contract: messages, signals, FIFOs, process arguments, config keys
-- [ ] Config parser
-- [ ] Stage processes + pipes
+- [x] Config parser (`src/config.c`)
+- [x] Stage processes + pipes, belt signals, QC FIFO, extra workers (see [`docs/stages.md`](docs/stages.md))
 - [ ] Supervisor (fork/exec, signals, shutdown)
 - [ ] Quality Control + FIFO
 - [ ] Faults & reactions
