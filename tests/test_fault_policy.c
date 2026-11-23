@@ -58,5 +58,6 @@ int main(void)
     assert(p.reason == FAULT_REASON_EXTERNAL_STOP);
     assert(fault_policy_alarm(NULL, &a) == FAULT_BAD_ARGUMENT);
     puts("Fault policy tests passed");
+    puts("Edge 4 passed: duplicate alarms do not consume the unique-alarm limit");
     return 0;
 }

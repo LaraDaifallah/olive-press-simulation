@@ -72,6 +72,7 @@ int main(void)
     }
     close(channel[0]);
     assert(policy.state == FAULT_STOPPING && policy.unique_alarms == 2);
+    puts("Edge 5 passed: three messages, one notification, two unique alarms");
     ShutdownChild owned = {.pid = child};
     assert(managed_shutdown(&owned, 1, 1000, 3000) == 0);
     assert(fault_policy_mark_stopped(&policy) == 0);

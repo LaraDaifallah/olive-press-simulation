@@ -1,10 +1,16 @@
-# Build outputs
 *.o
 *.a
 *.so
 *.out
 test_stages
-olive_press
+test_faults
+test_performance
+test_summary
+test_fault_policy
+test_remainder
+test_managed_shutdown
+demo_fault_handling
+benchmark_summary
 supervisor
 reception
 cleaning
@@ -14,19 +20,10 @@ malaxation
 pressing
 qc
 gui
-
-# Runtime files
 *.log
-/tmp/
-
-# Editors / OS
 .vscode/
 .idea/
 *.swp
 *~
 .#*
 .DS_Store
-
-test_fault_policy
-test_managed_shutdown
-demo_fault_handling

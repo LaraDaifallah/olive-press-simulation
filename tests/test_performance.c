@@ -33,6 +33,7 @@ int main(void)
     near(performance_avg_latency_ms(&stats), 4000);
     near(stats.total_oil_kg, 8);
     near(performance_throughput_per_min(&stats, 61000), 2);
+    puts("Edge 2 passed: batch 2 finishes before batch 1; totals and averages stay correct");
 
     GuiStatus gui = { .alarms = 4 };
     gui.state[STAGE_WASHING] = STATE_ALARM;

@@ -77,5 +77,6 @@ int main(void)
     assert(waitpid(children[1].pid, &status, WNOHANG) == -1 && errno == ECHILD);
     alarm(0);
     puts("Managed shutdown tests passed: graceful exit, forced exit, reaping and repeated call");
+    puts("Edge 6 passed: SIGTERM-ignoring worker is escalated and reaped");
     return 0;
 }

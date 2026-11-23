@@ -47,5 +47,6 @@ int main(void)
     assert(fault_force(&b, &cfg, ALARM_STAGE_DOWN) == -1);
     assert(fault_force(NULL, &cfg, ALARM_TIMEOUT) == -1);
     puts("Fault tests passed");
+    puts("Edge 3 passed: temperature, pressure and time anomalies are all detected");
     return 0;
 }
