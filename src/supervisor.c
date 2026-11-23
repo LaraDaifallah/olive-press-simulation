@@ -352,10 +352,16 @@ int main(int argc, char *argv[])
 
         if (child_flag) {
             child_flag = 0;
-            if (reap_children(0) && stop_reason == STOP_NONE)
+            // a dead process is more important than "the line is empty"
+            if (reap_children(0) && (stop_reason == STOP_NONE || stop_reason == STOP_DONE))
                 stop_reason = STOP_CHILD_FAILED;
         }
     }
+
+    // a stage can die and close its pipe before we got the SIGCHLD,
+    // so when the line looks empty we check once more that nobody died
+    if (stop_reason == STOP_DONE && reap_children(0))
+        stop_reason = STOP_CHILD_FAILED;
 
     alarm(0);                   // so the timer doesnt go off while we are stopping
     LOG("stopping: %s", stop_text[stop_reason]);
