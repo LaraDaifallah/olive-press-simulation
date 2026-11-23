@@ -84,28 +84,147 @@ make run-stubs                              # run it with the fake programs in t
 | `SIGTERM` to every live child → **2 s grace** → `SIGKILL` to whoever is left → reap everyone | `SIGKILL` at once | `SIGTERM` lets a process clean up (close files, FIFOs); `SIGKILL` guarantees we never hang. Reaping all children means no zombies. |
 | `alarm(0)` before shutting down | – | The time-limit alarm must not fire during the shutdown. |
 
+### A race condition we found while testing
+
+| Problem | Fix |
+|---|---|
+| When a stage dies **immediately** (e.g. its program is missing), its pipe closes, the EOF travels down the line and reaches the Supervisor **at the same moment** as the `SIGCHLD`. The loop saw the EOF first and the report said *all olives processed* instead of *a process died*. | A dead process is more important than an empty line: a failure found by `reap_children()` overrides `STOP_DONE`. And when the line looks empty we reap one last time before deciding it was a normal end. |
+
 ---
 
-## Tested scenarios (with the stubs)
+## Tested scenarios
+
+With the fake programs (`make run-stubs`):
 
 | Scenario | How | Result |
 |---|---|---|
 | Normal end | `make run-stubs` | all olives processed, report printed |
-| Ctrl+C | SIGINT to the whole process group | only the Supervisor reacts; every child stopped |
-| Time limit | `SIGALRM` | stops, report printed |
+| Ctrl+C | press Ctrl+C while it runs | only the Supervisor reacts; every child stopped |
+| Time limit | `./supervisor configs/default.txt stubs & sleep 1; kill -ALRM $!; wait` | stops, report printed |
 | Too many alarms | `STUB_ALARMS=1 ./supervisor configs/default.txt stubs` | stops after `MAX_ALARMS` |
 | A stage crashes | `STUB_CRASH=washing ./supervisor configs/default.txt stubs` | detected via SIGCHLD, everyone stopped |
-| A program is missing | remove a stub | `exec` fails (code 127), detected, stopped |
+| A program is missing | `mv stubs/crushing stubs/crushing.bak` then run | `exec` fails (code 127), detected, stopped |
 
-In every case: **no leftover processes, no zombies, no FIFOs left in `/tmp`**.
+With Shatha's real stages (test merge of `feature/supervisor` + `feature/stages`): normal end, belt stop/resume signals between Reception and Cleaning, and Ctrl+C all worked.
+
+In every case: **no leftover processes, no zombies, no FIFOs left in `/tmp`** (check with `ps aux | grep stubs`).
 
 ---
 
-## Integration with the team (to do)
+## Merge guide (for whoever merges into `main`)
 
-| What | Who | Note |
-|---|---|---|
-| Replace `default_config()` with `load_config(cfg_file, &cfg)` | Shatha (parser) | The Supervisor already passes the config file name to every child. |
-| Use `managed_shutdown()` and the fault policy | Safiya | After PR #1 is merged into `main`. |
-| QC should open `FIFO_QC` so that it does not get an early EOF | Aroob | If all writers close at some moment, the reader gets EOF. Opening the FIFO with `O_RDWR` (or reopening it) avoids that. |
-| Cleaning must have **1 worker** | – | Reception receives a single Cleaning PID for the belt signals. |
+We tried merging `feature/supervisor` with `feature/stages` locally. Two things need attention.
+
+### 1. Makefile conflict
+
+Both branches changed the Makefile. Keep **both** sides. The resolved Makefile is:
+
+```make
+# Olive Press Simulation - ENCS4330 Project #1
+CC      = gcc
+CFLAGS  = -g -Wall -Wextra -Isrc
+LDLIBS  =
+
+SRC_COMMON = src/stages.c src/utils.c
+OBJ_COMMON = $(SRC_COMMON:.c=.o)
+
+BIN = test_stages supervisor
+
+# fake programs to test the supervisor alone
+STUB_NAMES = reception cleaning washing crushing malaxation pressing qc gui
+STUBS      = $(addprefix stubs/,$(STUB_NAMES))
+
+# stage processes
+STAGE_BINS = reception cleaning washing crushing malaxation pressing
+STAGE_LIB = src/stage_runner.o src/config.o src/stages.o src/utils.o
+
+all: $(BIN) $(STAGE_BINS)
+
+reception: src/reception.o $(STAGE_LIB)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+
+cleaning washing crushing malaxation pressing: %: src/%.o $(STAGE_LIB)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+
+src/stage_runner.o src/reception.o: src/stage_runner.h src/config.h
+src/config.o: src/config.h
+
+test_stages: tests/test_stages.o $(OBJ_COMMON)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+
+supervisor: src/supervisor.o src/config.o src/utils.o
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+
+%.o: %.c src/common.h src/utils.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# the same stub built with every program name
+stubs: $(STUBS)
+$(STUBS): tests/stub_stage.o src/utils.o
+	@mkdir -p stubs
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+
+# run the supervisor with the stubs
+run-stubs: supervisor stubs
+	./supervisor configs/default.txt stubs
+
+# debug build for the doctor gdb method
+debug: CFLAGS += -D_DEBUG_
+debug: clean all
+
+clean:
+	$(RM) src/*.o tests/*.o $(BIN) $(STAGE_BINS)
+	$(RM) -r stubs
+
+.PHONY: all clean debug stubs run-stubs
+```
+
+Note: `supervisor` now also links `src/config.o` (next step).
+
+### 2. The Supervisor must read the real config file
+
+Until the parser existed, the Supervisor used fixed values (`default_config()`). After the merge, `config.h` exists, so in `src/supervisor.c`:
+
+1. add `#include "config.h"` under `#include "utils.h"`
+2. replace `default_config(&cfg);` in `main()` with:
+   ```c
+   if (load_config(cfg_file, &cfg) == -1)
+       exit(1);
+   ```
+3. delete the `default_config()` function (otherwise gcc warns that it is unused)
+
+This does not fail to compile if forgotten, it just silently uses the fixed values (30 s, 5 alarms), so do not skip it.
+
+### 3. QC and GUI programs
+
+The Supervisor starts `<bin_dir>/qc <config_file> <alarm_fd>` and `<bin_dir>/gui <config_file>`. With the real programs everything is in the project folder, so the run is:
+
+```bash
+make
+./supervisor configs/default.txt
+```
+
+That needs `qc` and `gui` executables in the project folder with these arguments. Until they exist, copy the fake ones next to the real stages:
+
+```bash
+make all stubs
+mkdir -p run && cp reception cleaning washing crushing malaxation pressing run/ && cp stubs/qc stubs/gui run/
+./supervisor configs/default.txt run
+```
+
+### 4. After merging, check
+
+```bash
+make clean && make all stubs        # no warnings
+make run-stubs                       # supervisor alone still works
+./supervisor configs/default.txt run # real stages (see 3)
+ps aux | grep -E "stubs/|run/"       # only the grep line
+ls /tmp/olive_*                      # no such file
+```
+
+### Still open
+
+| What | Who |
+|---|---|
+| Use `managed_shutdown()` and the fault policy | Safiya (PR #1 also changes README and Makefile, expect conflicts) |
+| QC should open `FIFO_QC` so that it does not get an early EOF when all writers close for a moment (e.g. open it with `O_RDWR`) | Aroob |
