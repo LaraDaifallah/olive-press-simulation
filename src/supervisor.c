@@ -1,14 +1,7 @@
 /*
- * supervisor.c - the Supervisor process (Lara)
- *
- * Usage:   ./supervisor <config_file> [bin_dir]
- *          bin_dir = folder with the stage programs (default ".")
- *
- * Step 1: fork one child per process and wait for all    (instructor's fork3.c)
- * Step 2: each child exec()s its program; stages are connected by pipes
- *         whose fd numbers are passed as arguments      (exec1.c, pipe2.c)
- * Step 3: FIFOs for QC and GUI, signals (Ctrl+C, time limit, QC alarms,
- *         dead children), safe shutdown and final report (kill.c, alarm.c)
+ * supervisor.c
+ * the supervisor starts all the processes, watches them and stops them at the end
+ * usage: ./supervisor <config_file> [bin_dir]
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,39 +17,32 @@
 #include "utils.h"
 
 #define MAX_CHILDREN   32
-#define GRACE_MS       2000     /* time children get to exit after SIGTERM */
+#define GRACE_MS       2000     // how long we wait after SIGTERM before SIGKILL
 
-/* ======================================================================
- *  Children
- * ====================================================================== */
 typedef struct {
     pid_t pid;
-    char  name[32];             /* "malaxation#2", "qc", ... for messages */
+    char  name[32];
     int   alive;
 } Child;
 
 static Child children[MAX_CHILDREN];
 static int   num_children = 0;
 
-/* pipes[s] carries batches from stage s to stage s+1.
- * pipes[STAGE_PRESSING] carries finished batches from Pressing to us.     */
+// pipes[s] goes from stage s to stage s+1, the last one comes back to us
 static int pipes[NUM_STAGES][2];
-static int alarm_pipe[2];       /* QC writes AlarmMsg, we read           */
+static int alarm_pipe[2];       // qc writes the alarm details here
 
 static const char *prog_names[NUM_STAGES] = {
     "reception", "cleaning", "washing", "crushing", "malaxation", "pressing"
 };
 
-/* ======================================================================
- *  Why did we stop?
- * ====================================================================== */
 typedef enum {
     STOP_NONE = 0,
-    STOP_DONE,                  /* all olives processed (pipeline empty) */
-    STOP_USER,                  /* Ctrl+C                                */
-    STOP_TIME,                  /* SIM_DURATION_SEC is over              */
-    STOP_ALARMS,                /* MAX_ALARMS reached                    */
-    STOP_CHILD_FAILED           /* a process died unexpectedly           */
+    STOP_DONE,
+    STOP_USER,
+    STOP_TIME,
+    STOP_ALARMS,
+    STOP_CHILD_FAILED
 } StopReason;
 
 static const char *stop_text[] = {
@@ -65,14 +51,11 @@ static const char *stop_text[] = {
     "a process died unexpectedly"
 };
 
-/* ======================================================================
- *  Signal handlers: they ONLY set flags. All the real work (printing,
- *  reading pipes, waitpid) is done in main(), because most library
- *  functions (printf, malloc...) are not safe inside a signal handler.
- * ====================================================================== */
-static volatile sig_atomic_t stop_reason   = STOP_NONE;
-static volatile sig_atomic_t alarm_flag    = 0;   /* QC rang the bell    */
-static volatile sig_atomic_t child_flag    = 0;   /* a child changed     */
+// the handlers only change a flag, we do the real work in main
+// because printf and most functions are not safe inside a handler
+static volatile sig_atomic_t stop_reason = STOP_NONE;
+static volatile sig_atomic_t alarm_flag  = 0;
+static volatile sig_atomic_t child_flag  = 0;
 
 static void on_sigint(int sig)  { (void) sig; stop_reason = STOP_USER; }
 static void on_sigalrm(int sig) { (void) sig; stop_reason = STOP_TIME; }
@@ -86,25 +69,19 @@ static void catch_signal(int sig, void (*handler)(int))
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = handler;
     sigemptyset(&sa.sa_mask);
-    sa.sa_flags = 0;            /* NO SA_RESTART: a blocking read() returns
-                                   with EINTR so main() reacts at once      */
+    sa.sa_flags = 0;            // no SA_RESTART so read() stops when a signal comes
     if (sigaction(sig, &sa, NULL) == -1) {
         perror("sigaction");
         exit(4);
     }
 }
 
-/* ======================================================================
- *  Logging with time since start
- * ====================================================================== */
+// print with the time since we started
 static double t0;
 #define LOG(...) do { printf("[%6.2fs] Supervisor: ", (now_ms() - t0) / 1000.0); \
                       printf(__VA_ARGS__); printf("\n"); fflush(stdout); } while (0)
 
-/* ======================================================================
- *  Config
- * ====================================================================== */
-/* Temporary values: replaced by load_config() when the parser is ready */
+// fixed values for now, we will use load_config() when the parser is ready
 static void default_config(Config *cfg)
 {
     int s;
@@ -114,15 +91,11 @@ static void default_config(Config *cfg)
     cfg->max_alarms       = 5;
     for (s = 0; s < NUM_STAGES; s++)
         cfg->workers[s] = 1;
-    cfg->workers[STAGE_MALAXATION] = 2;    /* bottleneck stage gets 2 workers */
+    cfg->workers[STAGE_MALAXATION] = 2;    // malaxation is the slowest so it gets 2
 }
 
-/* ======================================================================
- *  Pipes and FIFOs
- * ====================================================================== */
-/* Close every pipe end we created, except the two given (-1 = none).
- * After fork() the child has a copy of ALL pipe ends; the ones it does not
- * use must be closed, otherwise the next stage never sees EOF.             */
+// after fork the child has all the pipe ends, it closes the ones it doesnt use
+// if we dont close them the next stage never gets EOF
 static void close_pipes_except(int keep1, int keep2)
 {
     int s, e;
@@ -137,7 +110,7 @@ static void close_pipes_except(int keep1, int keep2)
 
 static void make_fifo(const char *path)
 {
-    unlink(path);                       /* remove a leftover from a crash */
+    unlink(path);               // in case an old one is still there
     if (mkfifo(path, 0666) == -1) {
         perror(path);
         exit(5);
@@ -150,10 +123,7 @@ static void remove_fifos(void)
     unlink(FIFO_GUI);
 }
 
-/* ======================================================================
- *  Starting children
- * ====================================================================== */
-/* fork() + exec() one program. Unused trailing args are NULL. */
+// fork a child and exec its program
 static pid_t start_child(const char *name, const char *bin_dir,
                          const char *prog, const char *cfg_file,
                          int keep1, int keep2,
@@ -168,7 +138,7 @@ static pid_t start_child(const char *name, const char *bin_dir,
     }
     snprintf(path, sizeof path, "%s/%s", bin_dir, prog);
 
-    fflush(stdout);                     /* do not duplicate buffered output */
+    fflush(stdout);             // so the child doesnt print our old output again
     pid = fork();
 
     if (pid == -1) {
@@ -176,16 +146,15 @@ static pid_t start_child(const char *name, const char *bin_dir,
         exit(2);
     }
 
-    if (pid == 0) {                     /* ---------- child ---------- */
-        signal(SIGINT, SIG_IGN);        /* only the Supervisor handles Ctrl+C */
+    if (pid == 0) {
+        signal(SIGINT, SIG_IGN);        // only the supervisor reacts to Ctrl+C
         close_pipes_except(keep1, keep2);
 
         execl(path, prog, cfg_file, arg2, arg3, (char *) NULL);
-        perror("exec failure");         /* only reached if exec failed */
+        perror("exec failure");         // we only get here if exec failed
         exit(127);
     }
 
-    /* ---------- parent ---------- */
     children[num_children].pid   = pid;
     children[num_children].alive = 1;
     snprintf(children[num_children].name, sizeof children[0].name, "%s", name);
@@ -212,8 +181,8 @@ static int count_alive(void)
     return n;
 }
 
-/* Collect every child that has finished (non-blocking).
- * Returns 1 if one of them died abnormally.                             */
+// we check which children finished without blocking
+// returns 1 if one of them died in a bad way
 static int reap_children(int shutting_down)
 {
     int status, failed = 0;
@@ -244,9 +213,7 @@ static int reap_children(int shutting_down)
     return failed;
 }
 
-/* ======================================================================
- *  Safe shutdown: SIGTERM -> wait a little -> SIGKILL whoever is left
- * ====================================================================== */
+// we send SIGTERM first and give them time, whoever is still alive gets SIGKILL
 static void shutdown_children(void)
 {
     int i;
@@ -267,15 +234,12 @@ static void shutdown_children(void)
             LOG("%-12s did not stop, sending SIGKILL", children[i].name);
             kill(children[i].pid, SIGKILL);
         }
-    while (count_alive() > 0) {         /* SIGKILL cannot be ignored */
+    while (count_alive() > 0) {
         reap_children(1);
         usleep(10000);
     }
 }
 
-/* ======================================================================
- *  main
- * ====================================================================== */
 int main(int argc, char *argv[])
 {
     Config cfg;
@@ -284,7 +248,7 @@ int main(int argc, char *argv[])
     pid_t cleaning_pid = -1;
     int s, w;
 
-    /* report */
+    // for the report
     Batch b;
     int   batches_done = 0, total_alarms = 0;
     int   alarms_per_stage[NUM_STAGES] = { 0 };
@@ -298,30 +262,28 @@ int main(int argc, char *argv[])
     bin_dir  = (argc == 3) ? argv[2] : ".";
     t0 = now_ms();
 
-    default_config(&cfg);               /* TODO: load_config(cfg_file, &cfg) */
+    default_config(&cfg);
     LOG("PID %d, config = %s", getpid(), cfg_file);
 
-    /* 1. signal handlers BEFORE any child exists */
+    // we set the handlers before we create any child
     catch_signal(SIGINT,       on_sigint);
     catch_signal(SIGALRM,      on_sigalrm);
     catch_signal(SIG_QC_ALARM, on_qc_alarm);
     catch_signal(SIGCHLD,      on_sigchld);
 
-    /* 2. pipes and FIFOs */
     for (s = 0; s < NUM_STAGES; s++)
         if (pipe(pipes[s]) == -1) { perror("pipe"); exit(3); }
     if (pipe(alarm_pipe) == -1)     { perror("pipe"); exit(3); }
     make_fifo(FIFO_QC);
     make_fifo(FIFO_GUI);
 
-    /* 3. QC and GUI first: they are the READERS of the FIFOs */
+    // qc and gui first because they read from the fifos
     snprintf(out_str, sizeof out_str, "%d", alarm_pipe[1]);
     start_child("qc",  bin_dir, "qc",  cfg_file, alarm_pipe[1], -1, out_str, NULL);
     start_child("gui", bin_dir, "gui", cfg_file, -1, -1, NULL, NULL);
 
-    /* 4. stages from the END of the line backwards:
-     *    Cleaning must exist before Reception, which needs its PID.
-     *    Stage s reads pipes[s-1][0] and writes pipes[s][1].              */
+    // we start from the end of the line because reception needs the pid of cleaning
+    // stage s reads from pipes[s-1] and writes to pipes[s]
     for (s = STAGE_PRESSING; s >= STAGE_CLEANING; s--) {
         int in_fd  = pipes[s - 1][0];
         int out_fd = pipes[s][1];
@@ -347,14 +309,13 @@ int main(int argc, char *argv[])
     start_child("reception", bin_dir, "reception", cfg_file,
                 pipes[STAGE_RECEPTION][1], -1, out_str, pid_str);
 
-    /* 5. keep only what the Supervisor uses: end of the line + alarm pipe */
+    // we only keep the end of the last pipe and the alarm pipe
     close_pipes_except(pipes[STAGE_PRESSING][0], alarm_pipe[0]);
-    fcntl(alarm_pipe[0], F_SETFL, O_NONBLOCK);   /* drain without blocking */
+    fcntl(alarm_pipe[0], F_SETFL, O_NONBLOCK);
 
     if (cfg.sim_duration_sec > 0)
         alarm(cfg.sim_duration_sec);
 
-    /* 6. main loop: collect finished batches and react to events */
     while (stop_reason == STOP_NONE) {
         ssize_t n = read(pipes[STAGE_PRESSING][0], &b, sizeof(Batch));
 
@@ -366,14 +327,14 @@ int main(int argc, char *argv[])
                 b.id, b.oil_kg, b.end_ms - b.start_ms);
         }
         else if (n == 0) {
-            stop_reason = STOP_DONE;            /* Pressing closed: line empty */
+            stop_reason = STOP_DONE;        // pressing closed the pipe, the line is empty
         }
         else if (errno != EINTR) {
             perror("read");
             stop_reason = STOP_CHILD_FAILED;
         }
 
-        /* a signal interrupted read(), or arrived meanwhile */
+        // qc rang, we read all the alarms that are waiting in the pipe
         if (alarm_flag) {
             AlarmMsg a;
             alarm_flag = 0;
@@ -396,15 +357,13 @@ int main(int argc, char *argv[])
         }
     }
 
-    /* 7. safe shutdown */
-    alarm(0);
+    alarm(0);                   // so the timer doesnt go off while we are stopping
     LOG("stopping: %s", stop_text[stop_reason]);
     shutdown_children();
     close(pipes[STAGE_PRESSING][0]);
     close(alarm_pipe[0]);
     remove_fifos();
 
-    /* 8. final report */
     printf("\n============== OLIVE PRESS REPORT ==============\n");
     printf(" Stop reason      : %s\n", stop_text[stop_reason]);
     printf(" Running time     : %.1f s\n", (now_ms() - t0) / 1000.0);

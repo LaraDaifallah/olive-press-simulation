@@ -1,5 +1,6 @@
 /*
- * utils.c - random helpers (based on the instructor's rand.c / srand.c).
+ * utils.c
+ * the random part is from the doctor rand.c and srand.c
  */
 #include <stdlib.h>
 #include <unistd.h>
@@ -8,15 +9,15 @@
 
 void seed_random(void)
 {
-    /* getpid() differs for every process, time() differs for every run */
+    // we use the pid so every process gets different numbers
     srand((unsigned) (getpid() ^ time(NULL)));
 }
 
 int rand_int(IntRange r)
 {
-    if (r.max <= r.min)                 /* range of one value */
+    if (r.max <= r.min)
         return r.min;
-    /* +1 so that max itself can be produced (the lab example excludes it) */
+    // we add 1 so max can come out too, in the lab example it cant
     return r.min + rand() % (r.max - r.min + 1);
 }
 
@@ -30,7 +31,7 @@ float rand_float(FloatRange r)
 double now_ms(void)
 {
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);   /* same clock in every process */
+    clock_gettime(CLOCK_REALTIME, &ts);   // same clock for all processes
     return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
 }
 

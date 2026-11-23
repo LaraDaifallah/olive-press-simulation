@@ -1,7 +1,7 @@
 /*
- * test_stages.c - tests the stage logic in ONE process (no IPC).
- * The hard-coded values below are for testing only; the real program
- * loads them from the config file (Supervisor's job).
+ * test_stages.c
+ * we run all the stages in one process to check the logic, no pipes here
+ * the values are fixed only for this test
  */
 #include <stdio.h>
 #include "common.h"
@@ -15,7 +15,7 @@ static void test_config(Config *c)
     c->chunk_kg       = (FloatRange){ 10, 20 };
 
     for (int s = 0; s < NUM_STAGES; s++) {
-        c->stage_time_ms[s] = (IntRange){ 10, 50 };      /* fast for testing */
+        c->stage_time_ms[s] = (IntRange){ 10, 50 };      // short so the test is fast
         c->temp_c[s]        = (FloatRange){ 18, 25 };
         c->pressure_bar[s]  = (FloatRange){ 1, 2 };
     }
@@ -47,7 +47,7 @@ int main(void)
         container_init(&cont, k, &cfg);
 
         while (stage_reception(&cont, &b, batch_id, &cfg)) {
-            batch_id++;                 /* only count batches really loaded */
+            batch_id++;
             stage_cleaning(&b, &cfg);
             stage_washing(&b, &cfg);
             stage_crushing(&b, &cfg);

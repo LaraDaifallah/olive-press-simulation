@@ -8,7 +8,7 @@ OBJ_COMMON = $(SRC_COMMON:.c=.o)
 
 BIN = test_stages supervisor
 
-# Fake stage/QC/GUI programs to test the Supervisor alone (tests/stub_stage.c)
+# fake programs to test the supervisor alone
 STUB_NAMES = reception cleaning washing crushing malaxation pressing qc gui
 STUBS      = $(addprefix stubs/,$(STUB_NAMES))
 
@@ -23,17 +23,17 @@ supervisor: src/supervisor.o src/utils.o
 %.o: %.c src/common.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
-# One stub binary copied under every program name
+# the same stub built with every program name
 stubs: $(STUBS)
 $(STUBS): tests/stub_stage.o src/utils.o
 	@mkdir -p stubs
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-# Run the Supervisor with the stubs:  make run-stubs
+# run the supervisor with the stubs
 run-stubs: supervisor stubs
 	./supervisor configs/default.txt stubs
 
-# Debug build for the instructor's gdb method (children sleep 60s)
+# debug build for the doctor gdb method
 debug: CFLAGS += -D_DEBUG_
 debug: clean all
 

@@ -1,13 +1,7 @@
 /*
- * stub_stage.c - FAKE stage / QC / GUI programs, for testing the Supervisor
- * before the real ones (Shatha, Aroob) are ready.
- *
- * ONE source file, built under several names (stubs/reception, stubs/cleaning,
- * ..., stubs/qc, stubs/gui). It looks at its own name (argv[0]) to know which
- * role to play, and follows the argument order of the team contract (README).
- *
- * It does NOT contain the real stage logic. It only moves batches around so the
- * Supervisor's fork/exec, pipes, FIFOs and signals can be tested.
+ * stub_stage.c
+ * fake stages, qc and gui so we can test the supervisor before the real ones are ready
+ * we build the same file with different names and it checks argv[0] to know what to do
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,7 +14,7 @@
 #include "common.h"
 #include "utils.h"
 
-#define STUB_BATCHES 8          /* batches produced by the fake reception */
+#define STUB_BATCHES 8          // how many batches the fake reception makes
 
 static const char *role;
 
@@ -31,7 +25,7 @@ static void stage_loop(int in_fd, int out_fd, StageId stage)
     int qc_fd = open(FIFO_QC, O_WRONLY);
 
     while (read(in_fd, &b, sizeof(Batch)) == sizeof(Batch)) {
-        usleep(100000 + rand() % 200000);          /* 0.1 - 0.3 s of "work" */
+        usleep(100000 + rand() % 200000);          // we pretend to work
         b.stage = stage;
         if (is_pressing) {
             b.oil_kg = b.weight_kg * 0.18f;
@@ -41,7 +35,7 @@ static void stage_loop(int in_fd, int out_fd, StageId stage)
             write(qc_fd, &b, sizeof(Batch));
         write(out_fd, &b, sizeof(Batch));
     }
-    close(out_fd);                                 /* next stage gets EOF */
+    close(out_fd);                                 // so the next stage gets EOF
     if (qc_fd != -1)
         close(qc_fd);
 }
@@ -66,12 +60,12 @@ static void reception(int out_fd)
         close(qc_fd);
 }
 
-/* Fake QC: drains FIFO_QC; every 3rd batch raises an alarm to the Supervisor */
+// fake qc, it reads the fifo and sends an alarm for each batch if STUB_ALARMS is set
 static void qc(int alarm_fd)
 {
     Batch b;
     AlarmMsg a;
-    int n = 0;          /* alarms raised */
+    int n = 0;
     int qc_fd = open(FIFO_QC, O_RDONLY);
 
     if (qc_fd == -1) { perror("stub qc: open FIFO_QC"); exit(2); }
@@ -83,12 +77,12 @@ static void qc(int alarm_fd)
             a.stage    = STAGE_MALAXATION;
             a.type     = ALARM_TEMPERATURE;
             a.value    = 45.0f;
-            write(alarm_fd, &a, sizeof a);         /* details first ...      */
-            kill(getppid(), SIG_QC_ALARM);         /* ... then ring the bell */
+            write(alarm_fd, &a, sizeof a);         // we write the details first
+            kill(getppid(), SIG_QC_ALARM);         // then we tell the supervisor
         }
     }
     close(qc_fd);
-    pause();                                       /* wait for SIG_SHUTDOWN */
+    pause();                                       // wait until the supervisor stops us
 }
 
 int main(int argc, char *argv[])
@@ -96,7 +90,7 @@ int main(int argc, char *argv[])
     role = strrchr(argv[0], '/') ? strrchr(argv[0], '/') + 1 : argv[0];
     seed_random();
 
-    /* optional crash test: STUB_CRASH=<role> makes that role die after 1 s */
+    // to test a crash, STUB_CRASH=washing makes washing die after 1 second
     if (getenv("STUB_CRASH") && strcmp(getenv("STUB_CRASH"), role) == 0) {
         sleep(1);
         fprintf(stderr, "  [stub %s] simulating a crash\n", role);
