@@ -95,12 +95,6 @@ not end-to-end pipeline speedup or measurements of actual OpenMP team size.
 Production integration with the team's stage processes, QC, Supervisor and GUI
 remains pending. Do not infer complete system correctness from standalone tests.
 
-Lara's Supervisor has now been imported and wired to these helpers in this working
-copy, with a two-channel poll loop and retained stream records. Run
-`make supervisor stubs` and see [team-integration.md](docs/team-integration.md) for
-the exact reviewed commits and test commands. This integration has not yet been
-compiled/run; the fetched QC/GUI branch contains no QC/GUI implementation.
-
 ## Connection to the supplied course resources
 
 rand/srand informs injection; fork/pipe/signal examples inform the alarm demo and

@@ -12,7 +12,6 @@ test_managed_shutdown
 demo_fault_handling
 benchmark_summary
 supervisor
-/stubs/
 reception
 cleaning
 washing
