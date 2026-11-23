@@ -9,6 +9,20 @@ BIN = test_stages test_faults test_performance test_summary test_fault_policy te
 
 all: $(BIN)
 
+# Lara's Supervisor, linked to Safiya's policy, metrics and shutdown modules.
+supervisor: src/supervisor.c src/utils.c src/performance.c src/fault_policy.c src/managed_shutdown.c src/common.h src/utils.h src/performance.h src/fault_policy.h src/managed_shutdown.h
+	$(CC) $(CFLAGS) -o $@ src/supervisor.c src/utils.c src/performance.c src/fault_policy.c src/managed_shutdown.c $(LDLIBS)
+
+STUB_NAMES = reception cleaning washing crushing malaxation pressing qc gui
+STUBS = $(addprefix stubs/,$(STUB_NAMES))
+stubs: $(STUBS)
+$(STUBS): tests/stub_stage.c src/utils.c src/common.h src/utils.h
+	@mkdir -p stubs
+	$(CC) $(CFLAGS) -o $@ tests/stub_stage.c src/utils.c $(LDLIBS)
+
+run-stubs: supervisor stubs
+	./supervisor configs/default.txt stubs
+
 test_stages: tests/test_stages.c $(CORE) src/common.h src/stages.h src/utils.h
 	$(CC) $(CFLAGS) -o $@ tests/test_stages.c $(CORE) $(LDLIBS)
 
@@ -55,6 +69,6 @@ debug:
 	$(MAKE) CFLAGS="$(CFLAGS) -D_DEBUG_" all
 
 clean:
-	$(RM) src/*.o tests/*.o $(BIN) benchmark_summary
+	$(RM) src/*.o tests/*.o $(BIN) benchmark_summary supervisor $(STUBS)
 
-.PHONY: all test test_handling test_extended debug clean
+.PHONY: all test test_handling test_extended debug clean stubs run-stubs
