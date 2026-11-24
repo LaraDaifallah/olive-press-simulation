@@ -10,5 +10,9 @@ User-defined values and ranges, loaded at run time:
 - Every key maps to a field of `Config` in `src/common.h` (see the comment next to each field).
 - `<STAGE>` is one of `RECEPTION`, `CLEANING`, `WASHING`, `CRUSHING`, `MALAXATION`, `PRESSING`.
 - A missing `<STAGE>_WORKERS` key means 1 worker.
+- `<STAGE>_WORKERS = auto` lets `load_config()` choose: enough workers for the stage to keep up
+  with the belt, `ceil(avg stage time / avg RECEPTION_TIME_MS)`, at most 8. Reception always has 1.
+- `config_predict()` prints the expected batches, bottleneck and run time from these values
+  (pipeline formula: fill time + (batches - 1) x bottleneck interval).
 
 Add new files here for testing (e.g. `fast.txt` for quick runs, `faulty.txt` with a high fault probability).
