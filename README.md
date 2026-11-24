@@ -1,226 +1,760 @@
-# Olive Press Simulation
+# Asoura — Intelligent Olive Press Simulation
 
-**ENCS4330 – Real-Time Applications & Embedded Systems · Project #1**
-**Signals, Pipes & FIFOs under Linux** · Birzeit University · 1st semester 2026/2027
-Instructor: Dr. Hanna Bullata · **Due: November 25, 2026**
+> From Olive to Liquid Gold.
 
-A multi-processing simulation of an olive-oil extraction machine. Each stage of the press runs as its own Linux process; the processes communicate through **pipes**, **FIFOs** and **signals**, monitored by a Quality Control process and coordinated by a Supervisor. Parallel loops use **OpenMP**, and the machine is drawn with **OpenGL**.
-
-The full assignment is in [`docs/project_description.pdf`](docs/project_description.pdf).
+**ENCS4330 — Real-Time Applications & Embedded Systems**  
+Project #1: Signals, Pipes & FIFOs under Linux  
+Birzeit University — First Semester 2026/2027  
+Instructor: Dr. Hanna Bullata  
+Submission Deadline: November 25, 2026
 
 ---
 
-## Design idea: the press as a CPU pipeline
+## 1. Project Overview
 
-The press works like an instruction pipeline: each **batch** of olives is an *instruction*, each **stage** is a *pipeline stage*, and several batches are processed at the same time in different stages.
+Asoura is a multiprocessing simulation of an intelligent olive oil
+extraction machine under Linux.
 
-| CPU pipeline | Olive press |
+The system models six production stages, where multiple batches
+of olives can be processed concurrently using independent processes.
+
+The architecture combines:
+
+- Linux multiprocessing.
+- Anonymous pipes.
+- Named pipes (FIFOs).
+- Signal-based process coordination.
+- Configurable production parameters.
+- Fault detection and handling.
+- Performance measurements.
+- OpenMP parallel computations.
+- Quality Control and OpenGL visualization.
+
+Quality Control, OpenGL visualization and full runtime fault integration
+are currently under development.
+
+The original assignment is available in
+[docs/project_description.pdf](docs/project_description.pdf).
+
+---
+
+## 2. Design Philosophy
+
+### The Olive Press as a CPU Pipeline
+
+The production line follows a design inspired by CPU pipelining.
+
+| CPU Concept | Asoura Equivalent |
 |---|---|
-| Instruction | Batch |
-| Pipeline stages | Reception → Cleaning → Washing → Crushing → Malaxation → Pressing |
-| Pipeline registers | Pipes between stages (buffers) |
-| Clock set by slowest stage | Throughput set by slowest stage (bottleneck) |
-| Stall / bubble | Conveyor belt stops |
-| Flush | Critical fault → batches in flight are discarded |
-| Superscalar (multiple units) | Multiple workers for the slowest stage |
+| Instruction | Olive batch |
+| Pipeline stage | Production stage |
+| Pipeline register | Inter-process pipe |
+| Pipeline bottleneck | Slowest production stage |
+| Stall | Conveyor belt interruption |
+| Flush | Discarding unfinished work during shutdown |
+| Superscalar execution | Multiple workers per stage |
+| Instruction latency | Batch processing latency |
+| Instruction throughput | Completed batches per minute |
 
-We measure **latency**, **throughput** and **speedup**, and compare the measured speedup with the theoretical pipeline speedup `(k × n) / (k + n − 1)`.
+Unlike sequential processing, multiple batches can occupy different
+production stages simultaneously.
 
----
-
-## Processes
-
-| # | Process | Role |
-|---|---|---|
-| 1 | Reception | Conveyor belt moves chunks from the container; a sensor stops the belt when the container is empty |
-| 2 | Cleaning | Air blower removes debris; stops when the belt stops |
-| 3 | Washing | Removes soil |
-| 4 | Crushing | Olives (with pits) → paste |
-| 5 | Malaxation | Slow mixing so oil droplets merge |
-| 6 | Pressing / Separation | Paste → oil + vegetable water + pomace |
-| 7 | Quality Control | Monitors temperature, pressure, processing time, production status |
-| 8 | Supervisor | Starts everything, handles signals, logs events, safe shutdown |
-
-## Communication
-
-| Between | Mechanism | Why |
-|---|---|---|
-| Consecutive stages | **Pipe** | One-way, ordered data between related processes |
-| Reception → Cleaning (belt stop/resume) | **Signal** (`SIGUSR1` / `SIGUSR2`) | Event only, no data, must arrive immediately |
-| All stages → Quality Control | **FIFO** | Many writers, one reader; a `Batch` is < `PIPE_BUF` so each write is atomic |
-| Quality Control → Supervisor | **Signal + pipe** | Signal for urgency, pipe for the details |
-| Quality Control → GUI | **FIFO** | GUI can be a separate program |
-| Supervisor ↔ all | **Signals** (`SIGINT`, `SIGCHLD`, `SIGALRM`, `SIGTERM`) | Control and shutdown |
+Multiple workers can be assigned to computationally or operationally
+expensive stages to improve production throughput.
 
 ---
 
-## Team contract (interfaces)
+## 3. System Architecture
 
-Everything that crosses from one member's code to another's is fixed here and in [`src/common.h`](src/common.h).
-**Use the macros from `common.h`, never raw values** (e.g. `FIFO_QC`, not `"/tmp/olive_qc_fifo"`). If something must change, agree with the team first, then update `common.h` and this section in the same commit.
+```text
+                    SUPERVISOR
+                         |
+                  Process Management
+                         |
+                         v
+                    RECEPTION
+                         |
+                        Pipe
+                         |
+                         v
+                     CLEANING
+                         |
+                        Pipe
+                         |
+                         v
+                     WASHING
+                         |
+                        Pipe
+                         |
+                         v
+                     CRUSHING
+                         |
+                        Pipe
+                         |
+                         v
+                   MALAXATION
+                  Worker 1 / 2
+                         |
+                        Pipe
+                         |
+                         v
+                     PRESSING
+                  Worker 1 / 2
+                         |
+                        Pipe
+                         |
+                         v
+                    SUPERVISOR
+                  Production Report
 
-### 1. Process arguments
-
-The Supervisor starts every process with `fork()` + `exec()` and passes:
-
+All production stages
+          |
+        FIFO
+          |
+          v
+    QUALITY CONTROL
+       |         |
+   Alarm Pipe   FIFO
+   + Signal      |
+       |         v
+  SUPERVISOR  OpenGL GUI
 ```
-./reception   <config_file> <out_fd> <cleaning_pid> [more cleaning pids]
-./cleaning    <config_file> <in_fd>  <out_fd>
-./washing     <config_file> <in_fd>  <out_fd>
-./crushing    <config_file> <in_fd>  <out_fd>
-./malaxation  <config_file> <in_fd>  <out_fd>
-./pressing    <config_file> <in_fd>  <out_fd>
-./qc          <config_file> <alarm_fd>
-./gui         <config_file>
-```
 
-| Argument | Meaning |
+The diagram represents the intended complete architecture.
+The production pipeline and Supervisor are operational.
+The final Quality Control and GUI connections remain pending.
+
+---
+
+## 4. Production Stages
+
+| Stage | Responsibility |
 |---|---|
-| `config_file` | Every process loads the config itself |
-| `in_fd` / `out_fd` | Pipe ends to read from / write to (as numbers, `atoi()`) |
-| `cleaning_pid` | Reception needs it to send the belt signals → the Supervisor forks **Cleaning before Reception**. With several Cleaning workers, pass every pid |
-| `alarm_fd` | Pipe end QC writes `AlarmMsg` to (read by the Supervisor) |
+| Reception | Load containers, divide olives into batches and monitor remaining quantity |
+| Cleaning | Remove leaves and debris using an air blower |
+| Washing | Remove soil and calculate water consumption |
+| Crushing | Convert olives into paste |
+| Malaxation | Mix the paste to support oil droplet formation |
+| Pressing | Separate olive oil, vegetable water and pomace |
 
-- Pressing's `out_fd` goes back to the **Supervisor**, which collects finished batches for the final report.
-- FIFO names are not passed: everyone opens `FIFO_QC` / `FIFO_GUI` from `common.h`.
-- With several workers for one stage (`<STAGE>_WORKERS`), all workers get the **same** `in_fd` and `out_fd`. A `Batch` is smaller than `PIPE_BUF`, so each `read`/`write` moves one whole batch.
+Each production stage runs as an independent Linux process.
 
-### 2. Signals
+The configuration supports multiple workers for stages that require
+additional processing capacity.
 
-| Macro | Signal | From → To | Meaning |
-|---|---|---|---|
-| `SIG_BELT_STOP` | `SIGUSR1` | Reception → Cleaning | Container empty, belt stopped: pause |
-| `SIG_BELT_RESUME` | `SIGUSR2` | Reception → Cleaning | Belt rotating again: continue |
-| `SIG_QC_ALARM` | `SIGUSR1` | QC → Supervisor | Alarm: read one `AlarmMsg` from the alarm pipe |
-| `SIG_SHUTDOWN` | `SIGTERM` | Supervisor → all | Exit cleanly |
-| – | `SIGINT` | User (Ctrl+C) → Supervisor | Stop the simulation |
-| – | `SIGALRM` | `alarm()` → Supervisor | `SIM_DURATION_SEC` is over |
-| – | `SIGCHLD` | Kernel → Supervisor | A child process died |
+Reception uses one worker to manage container loading and batch creation.
 
-> ⚠️ Ctrl+C sends `SIGINT` to **every** process in the terminal. All children must call `signal(SIGINT, SIG_IGN);` so only the Supervisor decides, then it sends `SIG_SHUTDOWN`.
-
-### 3. FIFOs
-
-| Macro | Path | Writers → Reader | Message |
-|---|---|---|---|
-| `FIFO_QC` | `/tmp/olive_qc_fifo` | 6 stages → Quality Control | `Batch` |
-| `FIFO_GUI` | `/tmp/olive_gui_fifo` | Quality Control → GUI | `GuiStatus` |
-
-The Supervisor creates them with `mkfifo()` before forking and removes them with `unlink()` at shutdown.
-
-### 4. Messages (`common.h`)
-
-| Struct | Goes through | Content |
-|---|---|---|
-| `Batch` | stage pipes, `FIFO_QC`, Pressing → Supervisor | weights, outputs, temperature/pressure/time per stage, `start_ms`/`end_ms` for latency |
-| `AlarmMsg` | QC → Supervisor pipe | batch, stage, alarm type, bad value |
-| `GuiStatus` | `FIFO_GUI` | state of each stage, current batch, totals, latency, throughput |
-
-`_Static_assert` in `common.h` guarantees every message fits in `PIPE_BUF`, so writes from several processes never mix.
-
-### 5. Config file
-
-`KEY = value` or `KEY = min-max`, `#` for comments. Full list with defaults: [`configs/default.txt`](configs/default.txt). Each key is written next to its field in `Config`.
-
-### 6. Skeleton of a stage process
-
-All the processing logic is ready in `src/stages.c`. A stage process only wraps it with I/O:
-
-```c
-int main(int argc, char *argv[])
-{
-    Config cfg;
-    Batch  b;
-
-    signal(SIGINT, SIG_IGN);              /* only the Supervisor handles Ctrl+C */
-    seed_random();                        /* different random numbers per process */
-    load_config(argv[1], &cfg);           /* config parser */
-
-    int in_fd  = atoi(argv[2]);
-    int out_fd = atoi(argv[3]);
-    int qc_fd  = open(FIFO_QC, O_WRONLY);
-
-    /* read until the previous stage closes its pipe (EOF) */
-    while (read(in_fd, &b, sizeof(Batch)) == sizeof(Batch)) {
-        stage_crushing(&b, &cfg);                 /* ready-made logic */
-        write(qc_fd,  &b, sizeof(Batch));         /* copy to Quality Control */
-        write(out_fd, &b, sizeof(Batch));         /* send to next stage */
-    }
-
-    close(out_fd);                        /* next stage gets EOF and finishes too */
-    close(qc_fd);
-    return 0;
-}
-```
-
-### 7. Normal end = the pipeline drains itself
-
-When Reception has emptied all containers it closes its `out_fd`. Cleaning gets EOF, leaves its loop and closes its own `out_fd`, and so on down to Pressing. The Supervisor gets EOF from Pressing, prints the report and shuts down QC and the GUI.
-
-> ⚠️ EOF only arrives when **every** copy of a pipe's write end is closed. After `fork()`, each process (and the Supervisor) must `close()` every pipe end it does not use, otherwise the pipeline never ends.
+Cleaning is required to pause when the conveyor belt stops.
+Stop and resume signals are implemented, while strict synchronization
+during active processing requires further verification.
 
 ---
 
-## Team
+## 5. Inter-Process Communication
+
+| Communication | Mechanism |
+|---|---|
+| Consecutive production stages | Anonymous pipes |
+| Reception to Cleaning | Signals |
+| Production stages to Quality Control | Named FIFO |
+| Quality Control to Supervisor | Alarm pipe and signal |
+| Quality Control to GUI | Named FIFO |
+| Supervisor to child processes | Signals |
+
+### Process Arguments
+
+```text
+./reception  <config_file> <out_fd> <cleaning_pid> [more cleaning pids]
+./cleaning   <config_file> <in_fd> <out_fd>
+./washing    <config_file> <in_fd> <out_fd>
+./crushing   <config_file> <in_fd> <out_fd>
+./malaxation <config_file> <in_fd> <out_fd>
+./pressing   <config_file> <in_fd> <out_fd>
+./qc         <config_file> <alarm_fd>
+./gui        <config_file>
+```
+
+Each process loads the configuration independently.
+
+Workers belonging to the same stage share the stage's input and
+output pipe descriptors.
+
+Reception receives the PIDs of all Cleaning workers so that belt
+notifications can be delivered to every worker.
+
+Pressing sends completed batches back to the Supervisor.
+
+### Signals
+
+| Macro | Linux Signal | Purpose |
+|---|---|---|
+| SIG_BELT_STOP | SIGUSR1 | Notify Cleaning that the belt has stopped |
+| SIG_BELT_RESUME | SIGUSR2 | Notify Cleaning that the belt has resumed |
+| SIG_QC_ALARM | SIGUSR1 | Notify Supervisor about alarm messages |
+| SIG_SHUTDOWN | SIGTERM | Request process shutdown |
+| — | SIGINT | User interruption |
+| — | SIGALRM | Simulation time limit |
+| — | SIGCHLD | Child process state notification |
+
+Child processes ignore SIGINT so that the Supervisor remains responsible
+for coordinating shutdown.
+
+Standard signals are notifications rather than reliable event counters.
+Alarm details must be transferred through the alarm pipe.
+
+### Named FIFOs
+
+| Macro | Path | Message |
+|---|---|---|
+| FIFO_QC | /tmp/olive_qc_fifo | Batch |
+| FIFO_GUI | /tmp/olive_gui_fifo | GuiStatus |
+
+The Supervisor creates the FIFOs before launching child processes
+and removes them during shutdown.
+
+### Shared Messages
+
+The shared interface is defined in `src/common.h`.
+
+| Structure | Responsibility |
+|---|---|
+| Config | Simulation parameters and acceptable operating ranges |
+| Container | Container identity and remaining olive quantity |
+| Batch | Batch identity, weights, sensor readings, processing times and timestamps |
+| AlarmMsg | Batch identity, stage, alarm type and abnormal value |
+| GuiStatus | Production states and performance information |
+
+Shared messages fit within PIPE_BUF, allowing atomic writes
+when transferred through pipes and FIFOs.
+
+Atomic writes prevent interleaving between writers; readers must
+still handle interrupted or incomplete reads correctly.
+
+---
+
+## 6. Supervisor
+
+The Supervisor is responsible for:
+
+- Loading the simulation configuration.
+- Creating pipes and FIFOs.
+- Starting child processes using fork() and exec().
+- Starting multiple workers when configured.
+- Coordinating process termination.
+- Handling operating system signals.
+- Collecting completed production batches.
+- Reporting production statistics.
+- Removing communication resources.
+
+### Normal Completion
+
+When Reception finishes all containers, it closes its output pipe.
+
+Each subsequent stage processes its remaining batches before receiving
+EOF and closing its own output pipe.
+
+This allows the production pipeline to drain naturally.
+
+The Supervisor collects the final completed batches and terminates
+the remaining monitoring processes.
+
+EOF is received only when every copy of the corresponding pipe's
+write descriptor has been closed.
+
+---
+
+## 7. Fault Detection and Handling
+
+The fault and performance modules are implemented and independently tested.
+
+Full integration with the production pipeline is pending.
+
+| Module | Responsibility |
+|---|---|
+| faults.c/.h | Generate abnormal readings and detect sensor or timing anomalies |
+| fault_policy.c/.h | Count unique alarms and determine shutdown conditions |
+| managed_shutdown.c/.h | Terminate, escalate and reap owned child processes |
+| performance.c/.h | Calculate production and performance metrics |
+| production_summary.c/.h | Serial and OpenMP production summaries |
+
+### Fault Categories
+
+- Temperature outside configured limits.
+- Pressure outside configured limits.
+- Reported processing duration above its maximum or below zero.
+- Stage failure notifications.
+
+Reported-time injection represents an abnormal reported duration.
+It is not a watchdog for a process that has stopped responding.
+
+### Alarm Policy
+
+The fault policy supports:
+
+- Unique alarm identification using batch, stage and alarm type.
+- Duplicate alarm suppression.
+- Configurable positive alarm limits.
+- Immediate shutdown requests for stage-down or invalid events.
+- Preservation of shutdown state.
+
+The Supervisor must drain alarm messages from the pipe rather than
+assuming that each signal corresponds to exactly one alarm.
+
+### Managed Shutdown
+
+The managed shutdown module supports:
+
+1. Sending SIGTERM to owned child processes.
+2. Waiting for a configurable grace period.
+3. Sending SIGKILL to surviving owned children.
+4. Reaping terminated processes.
+5. Reporting unresolved children.
+
+Only one component should own waitpid() operations for a child.
+
+The Supervisor remains responsible for descriptor and FIFO cleanup.
+
+---
+
+## 8. Six Focused Edge Cases
+
+| ID | Scenario | Expected Handling | Test |
+|---|---|---|---|
+| E1 | Remaining olives are smaller than the configured chunk | Process 10 + 10 + 5 kg from a 25 kg container | test_remainder |
+| E2 | Batches finish out of order | Preserve correct totals and average latency | test_performance |
+| E3 | Temperature, pressure and time anomalies occur together | Detect all three independently | test_faults |
+| E4 | Duplicate alarm is received | Count the unique alarm only once | test_fault_policy |
+| E5 | Three alarm messages arrive with one notification | Drain messages and count two unique alarms | demo_fault_handling |
+| E6 | A worker ignores SIGTERM | Escalate to SIGKILL and reap the child | test_managed_shutdown |
+
+E1 validates the existing Reception logic.
+
+E5 uses an isolated alarm writer and does not represent a complete
+Quality Control and Supervisor integration test.
+
+E6 demonstrates bounded shutdown handling but cannot guarantee
+immediate termination of a process blocked uninterruptibly in the kernel.
+
+Additional defensive checks remain part of the implementation.
+
+---
+
+## 9. Performance Metrics
+
+### Batch Latency
+
+```text
+Latency = Batch End Time - Batch Start Time
+```
+
+### Average Latency
+
+```text
+Average Latency = Total Completed Batch Latency / Completed Batches
+```
+
+### Throughput
+
+```text
+Throughput = Completed Batches / Elapsed Seconds * 60
+```
+
+### Speedup
+
+```text
+Speedup = Serial Runtime / Parallel Runtime
+```
+
+### Oil Extraction Yield
+
+```text
+Oil Yield (%) = Produced Oil / Corresponding Input Olive Mass * 100
+```
+
+Oil yield is a planned production analytics metric.
+
+The theoretical speedup of an ideal balanced pipeline is:
+
+```text
+Speedup = (k * n) / (k + n - 1)
+```
+
+Where:
+
+- k is the number of pipeline stages.
+- n is the number of batches.
+
+This theoretical model assumes balanced stage durations and negligible
+communication overhead. It is not a measured speedup for Asoura.
+
+---
+
+## 10. OpenMP
+
+The production summary module implements serial and OpenMP reductions.
+
+The benchmark compares both implementations using identical synthetic
+input records, warm-up runs and median execution times across
+seven repetitions.
+
+Earlier standalone benchmark results:
+
+| Workload | Reported Speedup |
+|---|---:|
+| 100 records | 0.089x |
+| 1,000,000 records | 1.892x |
+
+These results were obtained by Safiya with a requested two-thread limit.
+
+Small workloads may become slower because parallel execution introduces
+additional overhead.
+
+These measurements represent production summary computations,
+not end-to-end production pipeline speedup.
+
+A new benchmark will be recorded in the integrated environment.
+
+---
+
+## 11. Quality Control
+
+Status: Under development.
+
+The Quality Control process will receive production data through FIFO_QC.
+
+Its responsibilities include:
+
+- Monitoring temperature.
+- Monitoring pressure.
+- Monitoring processing duration.
+- Tracking production status.
+- Detecting abnormal operating conditions.
+- Sending alarm messages to the Supervisor.
+- Providing production information to the GUI.
+
+The implementation will reuse the existing fault detection modules
+rather than duplicate their logic.
+
+---
+
+## 12. OpenGL Visualization
+
+Status: Under development.
+
+The planned Asoura dashboard includes:
+
+- Production pipeline visualization.
+- Live stage status.
+- Temperature and pressure readings.
+- Batch tracking.
+- Oil production statistics.
+- Alarm history.
+- Timing diagram.
+- Worker activity.
+- Bottleneck analysis.
+- Production summary.
+
+The visualization must use actual simulation data.
+
+Features requiring additional runtime events will be implemented
+only after the required communication interfaces are available.
+
+### Visual Identity
+
+| Element | Value |
+|---|---|
+| Product name | Asoura |
+| Slogan | From Olive to Liquid Gold |
+| Dark Olive | #34410E |
+| Olive Green | #778B42 |
+| Liquid Gold | #C9A037 |
+| Ivory | #F8F5EB |
+| Charcoal | #222820 |
+
+---
+
+## 13. Configuration
+
+The simulation uses an external configuration file.
+
+Default configuration:
+
+`configs/default.txt`
+
+Supported parameters include:
+
+- Number of containers.
+- Simulation duration.
+- Maximum alarm count.
+- Fault probability.
+- Container weight range.
+- Batch weight range.
+- Processing duration per stage.
+- Temperature ranges.
+- Pressure ranges.
+- Material loss percentages.
+- Water consumption.
+- Oil extraction percentage.
+- Vegetable water percentage.
+- Worker count per stage.
+
+Configuration syntax:
+
+```text
+KEY = value
+KEY = min-max
+```
+
+Comments begin with `#`.
+
+The configuration parser is responsible for validating simulation
+parameters.
+
+---
+
+## 14. Project Structure
+
+```text
+olive-press-simulation/
+|
+|-- src/
+|   |-- common.h
+|   |-- utils.c / utils.h
+|   |-- config.c / config.h
+|   |-- stages.c / stages.h
+|   |-- stage_runner.c / stage_runner.h
+|   |-- supervisor.c
+|   |-- reception.c
+|   |-- cleaning.c
+|   |-- washing.c
+|   |-- crushing.c
+|   |-- malaxation.c
+|   |-- pressing.c
+|   |-- faults.c / faults.h
+|   |-- fault_policy.c / fault_policy.h
+|   |-- managed_shutdown.c / managed_shutdown.h
+|   |-- performance.c / performance.h
+|   |-- production_summary.c / production_summary.h
+|
+|-- tests/
+|   |-- test_stages.c
+|   |-- test_remainder.c
+|   |-- test_faults.c
+|   |-- test_fault_policy.c
+|   |-- test_performance.c
+|   |-- test_managed_shutdown.c
+|   |-- test_summary.c
+|   |-- demo_fault_handling.c
+|   |-- benchmark_summary.c
+|   |-- stub_stage.c
+|
+|-- configs/
+|   |-- default.txt
+|
+|-- docs/
+|   |-- project_description.pdf
+|   |-- stages.md
+|   |-- team-project-readme.md
+|
+|-- FAULT-COVERAGE-README.md
+|-- Makefile
+|-- README.md
+```
+
+---
+
+## 15. Build and Testing
+
+### Requirements
+
+- Linux or WSL.
+- GCC.
+- GNU Make.
+- GDB.
+- GCC OpenMP support.
+
+Install the basic development tools:
+
+```bash
+sudo apt install build-essential gdb
+```
+
+### Build
+
+```bash
+make clean
+make all
+```
+
+### Run Independent Tests
+
+```bash
+make test
+```
+
+The test_handling and test_extended targets are aliases for
+the same focused test suite.
+
+Keep assertions enabled when compiling tests.
+
+### Run OpenMP Benchmark
+
+```bash
+make benchmark_summary
+
+OMP_NUM_THREADS=2 ./benchmark_summary 1000000
+OMP_NUM_THREADS=2 ./benchmark_summary 100
+```
+
+### Debug Build
+
+```bash
+make debug
+```
+
+### Isolated Supervisor Test
+
+```bash
+make run-stubs
+```
+
+Stub processes are intended only for isolated testing.
+
+They must not replace actual production processes in the final
+simulation.
+
+---
+
+## 16. Integration Test Results
+
+### November 24, 2026
+
+Environment: Linux under WSL.
+
+The Supervisor was tested with all six actual production stages
+and temporary Quality Control and GUI stubs.
+
+| Metric | Observed Result |
+|---|---|
+| Containers processed | 3 |
+| Input olive mass | Approximately 769.3 kg |
+| Batches generated | 53 |
+| Batches completed | 53 |
+| Olive oil produced | 113.67 kg |
+| Simulation duration | 97.1 seconds |
+| Average batch latency | 44172 ms |
+| Throughput | Approximately 32.75 batches/min |
+| Stop reason | All olives processed |
+| Remaining child processes | 0 |
+| Remaining named FIFOs | 0 |
+
+### Worker Distribution
+
+| Stage | Worker 1 | Worker 2 | Total |
+|---|---:|---:|---:|
+| Reception | 53 | — | 53 |
+| Cleaning | 53 | — | 53 |
+| Washing | 53 | — | 53 |
+| Crushing | 53 | — | 53 |
+| Malaxation | 27 | 26 | 53 |
+| Pressing | 26 | 27 | 53 |
+
+The test demonstrated concurrent processing, successful batch
+completion, normal pipeline draining and resource cleanup.
+
+Belt stop and resume notifications were observed. Strict Cleaning
+pause behavior remains to be verified.
+
+Quality Control and GUI functionality were not validated by this test.
+
+### Independent Test Results After Module Merge
+
+| Test | Result |
+|---|---|
+| test_remainder | PASS |
+| test_performance | PASS |
+| test_faults | PASS |
+| test_fault_policy | PASS |
+| demo_fault_handling | PASS |
+| test_managed_shutdown | PASS |
+| test_summary | PASS |
+| test_stages | Completed successfully |
+
+All eight test commands completed successfully after merging the
+stage, Supervisor and fault/performance modules.
+
+The merged project compiled without compiler warnings or errors.
+
+These results do not establish complete runtime fault integration.
+
+---
+
+## 17. Development Status
+
+- [x] Shared data structures and communication contract.
+- [x] Configuration parser.
+- [x] Six production stages.
+- [x] Multiprocessing pipeline.
+- [x] Multiple stage workers.
+- [x] Supervisor process.
+- [x] Belt stop and resume notifications.
+- [x] Normal pipeline draining.
+- [x] Normal shutdown and FIFO cleanup verification.
+- [x] Fault detection modules.
+- [x] Fault policy module.
+- [x] Managed shutdown module.
+- [x] Performance metrics module.
+- [x] OpenMP production summary module.
+- [x] Independent module tests.
+- [x] Initial Supervisor and production stage integration test.
+- [ ] Strict Cleaning synchronization verification.
+- [ ] Runtime fault injection integration.
+- [ ] Runtime alarm policy integration.
+- [ ] Managed shutdown integration.
+- [ ] Runtime performance metrics integration.
+- [ ] Integrated OpenMP benchmark.
+- [ ] Quality Control process.
+- [ ] OpenGL GUI.
+- [ ] Timing diagram.
+- [ ] Final end-to-end testing.
+
+---
+
+## 18. Team
 
 | Member | Role | Responsibilities |
 |---|---|---|
-| **Lara** (lead) | Supervisor | `fork`/`exec`, creating pipes & FIFOs, signal handling, safe shutdown, logging, Makefile, final submission |
-| **Shatha** | Stage processes | Config parser, the 6 stage processes, extra workers for the bottleneck stage, belt signal, writing to the QC FIFO |
-| **Safiya** | Faults & Performance | Fault generation and reaction, OpenMP comparison, latency/throughput/speedup measurements, status to GUI, README & design justification |
-| **Aroob** | Quality Control & GUI | QC process and alarms, OpenGL pipeline visualization |
+| Lara | Project Lead and Supervisor | Process management, IPC, signals, shutdown, logging, Makefile and final submission |
+| Shatha | Production Pipeline | Configuration parser, production stages, workers, belt signals and QC FIFO communication |
+| Safiya | Faults and Performance | Fault generation, detection, fault policy, managed shutdown, performance measurements, OpenMP and documentation |
+| Aroob | Quality Control and GUI | Quality monitoring, alarms, OpenGL visualization, timing diagram and integration |
 
 ---
 
-## Project structure
+## 19. Development Guidelines
 
-```
-olive-press-simulation/
-├── src/
-│   ├── common.h      # TEAM CONTRACT: structs, messages, signal & FIFO names
-│   ├── utils.c/.h    # random numbers in a range, stage names, now_ms()
-│   ├── stages.c/.h   # processing logic of the 6 stages (no IPC)
-│   ├── config.c/.h   # config file parser: load_config()
-│   ├── stage_runner.c/.h  # IPC wrapper shared by the stage processes
-│   └── reception.c, cleaning.c, ... pressing.c  # main() of each stage process
-├── tests/
-│   └── test_stages.c # runs all stages in one process to check the logic
-├── configs/
-│   └── default.txt   # all config keys with default values
-├── docs/             # assignment, design notes (stages.md = stage processes guide)
-└── Makefile
-```
-
-## Build & run
-
-```bash
-make            # builds test_stages and the 6 stage programs
-./test_stages   # stage logic only, one process
-make debug      # adds -D_DEBUG_ for the instructor's gdb method
-make clean      # always run after `make debug`, before a normal build
-```
+1. Treat common.h as the shared communication contract.
+2. Coordinate interface changes with the team.
+3. Preserve existing working implementations.
+4. Develop and test changes on feature or integration branches.
+5. Keep main compilable.
+6. Use configuration values instead of hardcoded simulation parameters.
+7. Use actual production data for monitoring and visualization.
+8. Keep test evidence separate from unverified functionality.
+9. Use clear English comments, logs and commit messages.
+10. Do not claim a feature is complete before testing its integration.
 
 ---
 
-## Status
+## 20. Additional Documentation
 
-- [x] Stage logic (Reception … Pressing) with a single-process test
-- [x] Team contract: messages, signals, FIFOs, process arguments, config keys
-- [x] Config parser (`src/config.c`)
-- [x] Stage processes + pipes, belt signals, QC FIFO, extra workers (see [`docs/stages.md`](docs/stages.md))
-- [ ] Supervisor (fork/exec, signals, shutdown)
-- [ ] Quality Control + FIFO
-- [ ] Faults & reactions
-- [ ] OpenMP + measurements
-- [ ] OpenGL visualization
-- [ ] Integration & testing
+- [Original Assignment](docs/project_description.pdf)
+- [Production Stages Guide](docs/stages.md)
+- [Original Team Design](docs/team-project-readme.md)
+- [Fault Coverage](FAULT-COVERAGE-README.md)
 
 ---
 
-## Team rules
+**Asoura — From Olive to Liquid Gold.**
 
-1. **`src/common.h` is our contract.** Do not change it alone; agree with the team first.
-2. **Work on your own branch** (`feature/supervisor`, `feature/stages`, `feature/faults-perf`, `feature/qc-gui`) and open a Pull Request into `main`.
-3. Keep `main` compiling: run `make` before every push.
-4. Small, clear commit messages (e.g. `Add belt stop signal between Reception and Cleaning`).
-5. Every process calls `seed_random()` once at start, otherwise all processes get the same random numbers.
+Developed for ENCS4330 at Birzeit University.

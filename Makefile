@@ -1,26 +1,32 @@
-# Asoura - Olive Press Simulation
+# Asoura - Intelligent Olive Press Simulation
 # ENCS4330 Project #1
 
-CC      = gcc
-CFLAGS  = -g -Wall -Wextra -Isrc
-LDLIBS  =
+CC       = gcc
+CFLAGS   = -g -Wall -Wextra -Isrc
+LDLIBS   = -lm
+OMPFLAGS = -fopenmp
 
 # Shared simulation implementation
 SRC_COMMON = src/stages.c src/utils.c
 OBJ_COMMON = $(SRC_COMMON:.c=.o)
 
-# Main programs
-BIN = test_stages supervisor
-
 # Actual stage processes
 STAGE_BINS = reception cleaning washing crushing malaxation pressing
 STAGE_LIB = src/stage_runner.o src/config.o src/stages.o src/utils.o
+
+# Independent tests and demonstrations
+TEST_BINS = test_stages test_faults test_performance test_summary \
+            test_fault_policy test_remainder test_managed_shutdown \
+            demo_fault_handling
+
+# Main programs
+BIN = supervisor $(TEST_BINS)
 
 # Isolated supervisor testing programs
 STUB_NAMES = reception cleaning washing crushing malaxation pressing qc gui
 STUBS = $(addprefix stubs/,$(STUB_NAMES))
 
-# Default build uses actual stage implementations
+# Default build
 all: $(BIN) $(STAGE_BINS)
 
 # Reception process
@@ -31,22 +37,70 @@ reception: src/reception.o $(STAGE_LIB)
 cleaning washing crushing malaxation pressing: %: src/%.o $(STAGE_LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-# Supervisor process using the actual configuration parser
+# Supervisor process
 supervisor: src/supervisor.o src/utils.o src/config.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-# Stage testing program
+# Stage simulation test
 test_stages: tests/test_stages.o $(OBJ_COMMON)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+
+# Fault injection test
+test_faults: tests/test_faults.c src/faults.c src/faults.h src/common.h
+	$(CC) $(CFLAGS) -o $@ tests/test_faults.c src/faults.c $(LDLIBS)
+
+# Performance metrics test
+test_performance: tests/test_performance.c src/performance.c src/performance.h src/common.h
+	$(CC) $(CFLAGS) -o $@ tests/test_performance.c src/performance.c $(LDLIBS)
+
+# OpenMP production summary test
+test_summary: tests/test_summary.c src/production_summary.c src/production_summary.h
+	$(CC) $(CFLAGS) $(OMPFLAGS) -o $@ tests/test_summary.c src/production_summary.c $(LDLIBS)
+
+# Fault policy test
+test_fault_policy: tests/test_fault_policy.c src/fault_policy.c src/fault_policy.h src/common.h
+	$(CC) $(CFLAGS) -o $@ tests/test_fault_policy.c src/fault_policy.c $(LDLIBS)
+
+# Remaining olive quantity test
+test_remainder: tests/test_remainder.c $(SRC_COMMON) src/common.h src/stages.h src/utils.h
+	$(CC) $(CFLAGS) -o $@ tests/test_remainder.c $(SRC_COMMON) $(LDLIBS)
+
+# Managed shutdown test
+test_managed_shutdown: tests/test_managed_shutdown.c src/managed_shutdown.c src/managed_shutdown.h
+	$(CC) $(CFLAGS) -o $@ tests/test_managed_shutdown.c src/managed_shutdown.c $(LDLIBS)
+
+# Fault handling demonstration
+demo_fault_handling: tests/demo_fault_handling.c src/fault_policy.c src/managed_shutdown.c src/fault_policy.h src/managed_shutdown.h src/common.h
+	$(CC) $(CFLAGS) -o $@ tests/demo_fault_handling.c src/fault_policy.c src/managed_shutdown.c $(LDLIBS)
+
+# Serial versus OpenMP benchmark
+benchmark_summary: tests/benchmark_summary.c src/production_summary.c src/production_summary.h
+	$(CC) $(CFLAGS) -O2 $(OMPFLAGS) -o $@ tests/benchmark_summary.c src/production_summary.c $(LDLIBS)
 
 # Header dependencies
 src/stage_runner.o src/reception.o: src/stage_runner.h src/config.h
 src/config.o: src/config.h
 src/supervisor.o: src/config.h
+src/stages.o tests/test_stages.o: src/stages.h
+$(addprefix src/,$(addsuffix .o,$(STAGE_BINS))): src/stage_runner.h src/stages.h
 
 # General compilation rule
 %.o: %.c src/common.h src/utils.h
 	$(CC) $(CFLAGS) -c $< -o $@
+
+# Independent test suite
+test: $(TEST_BINS)
+	./test_remainder
+	./test_performance
+	./test_faults
+	./test_fault_policy
+	./demo_fault_handling
+	./test_managed_shutdown
+	OMP_NUM_THREADS=2 ./test_summary
+	./test_stages
+
+# Test aliases
+test_handling test_extended: test
 
 # Optional isolated supervisor tests
 stubs: $(STUBS)
@@ -59,12 +113,13 @@ run-stubs: supervisor stubs
 	./supervisor configs/default.txt stubs
 
 # Debug build
-debug: CFLAGS += -D_DEBUG_
-debug: clean all
+debug:
+	$(MAKE) clean
+	$(MAKE) CFLAGS="$(CFLAGS) -D_DEBUG_" all
 
 # Remove generated build files
 clean:
-	$(RM) src/*.o tests/*.o $(BIN) $(STAGE_BINS)
+	$(RM) src/*.o tests/*.o $(BIN) $(STAGE_BINS) benchmark_summary
 	$(RM) -r stubs
 
-.PHONY: all clean debug stubs run-stubs
+.PHONY: all test test_handling test_extended stubs run-stubs debug clean
