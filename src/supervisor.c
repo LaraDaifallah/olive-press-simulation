@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <signal.h>
+#include <poll.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -18,6 +19,7 @@
 #include "common.h"
 #include "utils.h"
 #include "config.h"
+#include "telemetry.h"
 
 #define MAX_CHILDREN 32
 #define MAX_CLEANERS 16
@@ -69,13 +71,15 @@ static volatile sig_atomic_t child_flag = 0;
 static void on_sigint(int sig)
 {
     (void) sig;
-    stop_reason = STOP_USER;
+    if (stop_reason == STOP_NONE)
+        stop_reason = STOP_USER;
 }
 
 static void on_sigalrm(int sig)
 {
     (void) sig;
-    stop_reason = STOP_TIME;
+    if (stop_reason == STOP_NONE)
+        stop_reason = STOP_TIME;
 }
 
 static void on_qc_alarm(int sig)
@@ -96,7 +100,7 @@ static void catch_signal(int sig, void (*handler)(int))
 
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = handler;
-    sigemptyset(&sa.sa_mask);
+    sigfillset(&sa.sa_mask);
     sa.sa_flags = 0;
 
     if (sigaction(sig, &sa, NULL) == -1) {
@@ -165,12 +169,15 @@ static void close_pipes_except(int keep1, int keep2)
             close(alarm_pipe[e]);
 }
 
+static void remove_fifos(void);
+
 static void make_fifo(const char *path)
 {
     unlink(path);
 
     if (mkfifo(path, 0666) == -1) {
         perror(path);
+        remove_fifos();
         exit(5);
     }
 }
@@ -179,6 +186,7 @@ static void remove_fifos(void)
 {
     unlink(FIFO_QC);
     unlink(FIFO_GUI);
+    unlink(FIFO_TELEMETRY);
 }
 
 // Start a child with a variable-length argument list.
@@ -327,7 +335,7 @@ static int count_alive(void)
     int i, n = 0;
 
     for (i = 0; i < num_children; i++)
-        n += children[i].alive;
+        n += children[i].alive && strcmp(children[i].name, "gui") != 0;
 
     return n;
 }
@@ -387,7 +395,7 @@ static void shutdown_children(void)
     double deadline;
 
     for (i = 0; i < num_children; i++)
-        if (children[i].alive)
+        if (children[i].alive && strcmp(children[i].name, "gui") != 0)
             kill(children[i].pid, SIG_SHUTDOWN);
 
     deadline = now_ms() + GRACE_MS;
@@ -400,7 +408,7 @@ static void shutdown_children(void)
     }
 
     for (i = 0; i < num_children; i++)
-        if (children[i].alive) {
+        if (children[i].alive && strcmp(children[i].name, "gui") != 0) {
 
             LOG("%-12s did not stop, sending SIGKILL",
                 children[i].name);
@@ -470,6 +478,7 @@ int main(int argc, char *argv[])
     LOG("PID %d, config = %s", getpid(), cfg_file);
 
     // Install signal handlers before creating children.
+    signal(SIGPIPE, SIG_IGN);
     catch_signal(SIGINT, on_sigint);
     catch_signal(SIGALRM, on_sigalrm);
     catch_signal(SIG_QC_ALARM, on_qc_alarm);
@@ -491,6 +500,7 @@ int main(int argc, char *argv[])
 
     make_fifo(FIFO_QC);
     make_fifo(FIFO_GUI);
+    make_fifo(FIFO_TELEMETRY);
 
     // Start monitoring processes first.
     snprintf(out_str,
@@ -587,106 +597,107 @@ int main(int argc, char *argv[])
         alarm_pipe[0]
     );
 
-    fcntl(alarm_pipe[0], F_SETFL, O_NONBLOCK);
+    if (fcntl(alarm_pipe[0], F_SETFL, O_NONBLOCK) == -1) {
+        perror("fcntl alarm pipe");
+        stop_reason = STOP_CHILD_FAILED;
+    }
 
     if (cfg.sim_duration_sec > 0)
         alarm(cfg.sim_duration_sec);
 
-    // Monitor actual production results.
+    telemetry_emit_system(EVENT_PROCESS_READY, NUM_STAGES, 0,
+                          "Supervisor ready");
+
+    double next_status_ms = now_ms() + 1000.0;
+
+    struct pollfd inputs[2] = {
+        { .fd = alarm_pipe[0], .events = POLLIN },
+        { .fd = pipes[STAGE_PRESSING][0], .events = POLLIN }
+    };
+
+    /* Poll both channels; signals are notifications, not alarm counts. */
     while (stop_reason == STOP_NONE) {
-
-        ssize_t n = read(
-            pipes[STAGE_PRESSING][0],
-            &b,
-            sizeof(Batch)
-        );
-
-        if (n == sizeof(Batch)) {
-
-            batches_done++;
-
-            total_oil += b.oil_kg;
-
-            total_latency +=
-                (float) (b.end_ms - b.start_ms);
-
-            LOG("batch %2d finished, oil = %.2f kg, latency = %.0f ms",
-                b.id,
-                b.oil_kg,
-                b.end_ms - b.start_ms);
-
-        } else if (n == 0) {
-
-            stop_reason = STOP_DONE;
-
-        } else if (errno != EINTR) {
-
-            perror("read");
-
-            stop_reason = STOP_CHILD_FAILED;
-        }
-
-        // Read actual quality alarms.
-        if (alarm_flag) {
-
-            AlarmMsg a;
-
-            alarm_flag = 0;
-
-            while (read(alarm_pipe[0],
-                        &a,
-                        sizeof a) == sizeof a) {
-
-                total_alarms++;
-
-                if (a.stage >= 0 &&
-                    a.stage < NUM_STAGES)
-                    alarms_per_stage[a.stage]++;
-
-                LOG("ALARM %d/%d from QC: batch %d, %s, type %d, value %.1f",
-                    total_alarms,
-                    cfg.max_alarms,
-                    a.batch_id,
-                    stage_name(a.stage),
-                    a.type,
-                    a.value);
-            }
-
-            if (cfg.max_alarms > 0 &&
-                total_alarms >= cfg.max_alarms) {
-
-                stop_reason = STOP_ALARMS;
-            }
-        }
-
-        // Detect unexpectedly terminated children.
-        if (child_flag) {
-
-            child_flag = 0;
-
-            if (reap_children(0) &&
-                (stop_reason == STOP_NONE ||
-                 stop_reason == STOP_DONE)) {
-
+        int ready = poll(inputs, 2, 100);
+        if (ready < 0 && errno != EINTR) {
+            perror("poll");
+            if (stop_reason == STOP_NONE)
                 stop_reason = STOP_CHILD_FAILED;
+            break;
+        }
+        if (stop_reason != STOP_NONE)
+            break;
+
+        if (now_ms() >= next_status_ms) {
+            telemetry_emit_system(EVENT_PROCESS_READY, NUM_STAGES, 0,
+                                  "Supervisor running");
+            next_status_ms = now_ms() + 1000.0;
+        }
+
+        alarm_flag = 0;
+        AlarmMsg a;
+        ssize_t n;
+        while ((n = read(alarm_pipe[0], &a, sizeof a)) == (ssize_t)sizeof a) {
+            total_alarms++;
+            if (a.stage >= STAGE_RECEPTION && a.stage < NUM_STAGES)
+                alarms_per_stage[a.stage]++;
+            LOG("ALARM %d/%d from QC: batch %d, %s, type %d, value %.1f",
+                total_alarms, cfg.max_alarms, a.batch_id,
+                (a.stage >= STAGE_RECEPTION && a.stage < NUM_STAGES)
+                    ? stage_name(a.stage) : "unknown", a.type, a.value);
+        }
+        if (cfg.max_alarms > 0 && total_alarms >= cfg.max_alarms &&
+            stop_reason == STOP_NONE)
+            stop_reason = STOP_ALARMS;
+
+        child_flag = 0;
+        if (reap_children(0) && stop_reason == STOP_NONE)
+            stop_reason = STOP_CHILD_FAILED;
+
+        if (stop_reason != STOP_NONE)
+            break;
+
+        if (ready > 0 && (inputs[1].revents & (POLLIN | POLLHUP))) {
+            n = read(inputs[1].fd, &b, sizeof b);
+            if (n == (ssize_t)sizeof b) {
+                batches_done++;
+                total_oil += b.oil_kg;
+                total_latency += (float)(b.end_ms - b.start_ms);
+                LOG("batch %2d finished, oil = %.2f kg, latency = %.0f ms",
+                    b.id, b.oil_kg, b.end_ms - b.start_ms);
+            } else if (n == 0 && stop_reason == STOP_NONE) {
+                stop_reason = STOP_DONE;
+            } else if (n != 0 && (n > 0 || errno != EINTR)) {
+                if (stop_reason == STOP_NONE)
+                    stop_reason = STOP_CHILD_FAILED;
             }
+        }
+        if (ready > 0 && ((inputs[0].revents | inputs[1].revents) &
+                          (POLLERR | POLLNVAL))) {
+            if (stop_reason == STOP_NONE)
+                stop_reason = STOP_CHILD_FAILED;
         }
     }
 
-    if (stop_reason == STOP_DONE &&
-        reap_children(0))
+    if (stop_reason == STOP_DONE && reap_children(0))
         stop_reason = STOP_CHILD_FAILED;
 
     alarm(0);
 
     LOG("stopping: %s", stop_text[stop_reason]);
+    char stop_message[96];
+    snprintf(stop_message, sizeof stop_message, "%s; alarms=%d",
+             stop_text[stop_reason], total_alarms);
+    telemetry_emit_system(EVENT_SYSTEM_STOPPING, NUM_STAGES,
+                          stop_reason, stop_message);
 
     shutdown_children();
 
+    telemetry_emit_system(EVENT_SYSTEM_FINISHED, NUM_STAGES,
+                          stop_reason, stop_message);
+    telemetry_close();
+
     close(pipes[STAGE_PRESSING][0]);
     close(alarm_pipe[0]);
-
-    remove_fifos();
 
     // Final report based on actual simulation results.
     printf("\n============== OLIVE PRESS REPORT ==============\n");
@@ -720,6 +731,23 @@ int main(int argc, char *argv[])
                    alarms_per_stage[s]);
 
     printf("\n================================================\n");
+
+    fflush(stdout);
+
+    /* Production has stopped. Keep the dashboard available for review. */
+    for (int i = 0; i < num_children; i++) {
+        if (children[i].alive && strcmp(children[i].name, "gui") == 0) {
+            LOG("Production stopped. Close the dashboard to return to the shell.");
+            int status;
+            pid_t result;
+            do {
+                result = waitpid(children[i].pid, &status, 0);
+            } while (result < 0 && errno == EINTR);
+            children[i].alive = 0;
+        }
+    }
+
+    remove_fifos();
 
     return (stop_reason == STOP_DONE ||
             stop_reason == STOP_TIME ||
