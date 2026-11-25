@@ -37,6 +37,7 @@ static const Color IVORY = {0.973f, 0.961f, 0.922f};
 static const Color OLIVE = {0.204f, 0.255f, 0.055f};
 static const Color LEAF = {0.467f, 0.545f, 0.259f};
 static const Color GOLD = {0.788f, 0.627f, 0.216f};
+static const Color OIL = {0.580f, 0.620f, 0.157f};     // fresh olive oil green
 static const Color DARK = {0.133f, 0.157f, 0.125f};
 static const Color WHITE = {1.0f, 1.0f, 1.0f};
 static const Color GRAY = {0.36f, 0.39f, 0.34f};
@@ -834,7 +835,7 @@ static void draw_machine(int stage,float x,float y,int active)
     case STAGE_MALAXATION:
         solid(x+7,y+25,108,57,12,body);
         rect(x+14,y+34,94,38,DARK);
-        rect(x+17,y+53,88,16,GOLD);
+        rect(x+17,y+53,88,16,OIL);
         for(int i=0;i<4;i++)
             rotor(x+28+i*22,y+49,12,phase);
         break;
@@ -844,10 +845,10 @@ static void draw_machine(int stage,float x,float y,int active)
         solid(x+96,y+20,10,64,6,SHADE);
         float shift=active?8*(1+cosf(phase)):0;
         solid(x+55,y+20,14,19+shift,5,STEEL);
-        solid(x+31,y+39+shift,60,9,6,GOLD);
+        solid(x+31,y+39+shift,60,9,6,OIL);
         solid(x+31,y+67,60,12,6,body);
         if(active) for(int i=0;i<3;i++)
-            circle(x+62,y+80+fmodf(phase*8+i*7,16),3,GOLD);
+            circle(x+62,y+80+fmodf(phase*8+i*7,16),3,OIL);
         break;
     }
     default: break;
@@ -924,12 +925,12 @@ static void draw_factory(void)
         text(160,668,DARK,GLUT_BITMAP_HELVETICA_12,"Container %d / %d",container_id+1,cfg.num_containers);
         text(160,695,DARK,GLUT_BITMAP_HELVETICA_12,"Belt: %s",belt_state==1?"Running":belt_state==0?"Stopped":"Unknown");
     }else text(42,650,DARK,GLUT_BITMAP_HELVETICA_18,"Waiting for olives");
-    panel(430,570,400,180); heading(448,596,"Liquid gold");
+    panel(430,570,400,180); heading(448,596,"Olive oil");
     /* Tank fill is relative to the configured maximum possible oil yield. */
     double capacity=(double)cfg.num_containers*cfg.container_kg.max*cfg.oil_pct.max/100.0;
     double produced=have_status?status.total_oil_kg:oil_total;
     float fill=(float)fmax(0,fmin(1,produced/fmax(1,capacity)));
-    solid(452,614,95,110,9,STEEL); rect(460,622,79,94,IVORY); rect(460,716-94*fill,79,94*fill,GOLD);
+    solid(452,614,95,110,9,STEEL); rect(460,622,79,94,IVORY); rect(460,716-94*fill,79,94*fill,OIL);
     if(have_status || observed_completions) snprintf(value,sizeof value,"%.2f kg",produced);else strcpy(value,"--");
     text(570,650,OLIVE,GLUT_BITMAP_TIMES_ROMAN_24,"%s",value);
     text(570,677,DARK,GLUT_BITMAP_HELVETICA_12,"Oil produced");
@@ -1226,7 +1227,7 @@ static void draw_analytics(void)
     if(initial_total>0) snprintf(v,sizeof v,"%.2f%%",100*oil_total/initial_total);else strcpy(v,"--");metric(860,225,390,"OBSERVED OIL YIELD",v);
     panel(30,330,595,215);heading(45,355,per_batch_chart?"Oil per completed batch":"Cumulative oil production");
     rect(465,337,145,25,LIGHT);text(475,354,DARK,GLUT_BITMAP_HELVETICA_12,per_batch_chart?"Cumulative view":"Per-batch view");
-    if(per_batch_chart){float maxoil=1;int n=0;for(int i=0;i<record_count;i++)if(records[i].stage==STAGE_PRESSING && records[i].has_end){n++;maxoil=fmaxf(maxoil,records[i].reading.oil_kg);}rect(85,375,515,140,IVORY);for(int k=0;k<=4;k++){float yy=515-k*32.5f;line(85,yy,600,yy,LIGHT);text(48,yy+4,DARK,GLUT_BITMAP_HELVETICA_10,"%.1f",maxoil*k/4);}int j=0;float bw=515.0f/fmax(1,n);for(int i=0;i<record_count;i++)if(records[i].stage==STAGE_PRESSING && records[i].has_end){float h=130*records[i].reading.oil_kg/maxoil;rect(85+j++*bw,515-h,fmaxf(1,bw-1),h,GOLD);}text(85,535,DARK,GLUT_BITMAP_HELVETICA_12,"kg per observed batch | %d batches",n);}else{
+    if(per_batch_chart){float maxoil=1;int n=0;for(int i=0;i<record_count;i++)if(records[i].stage==STAGE_PRESSING && records[i].has_end){n++;maxoil=fmaxf(maxoil,records[i].reading.oil_kg);}rect(85,375,515,140,IVORY);for(int k=0;k<=4;k++){float yy=515-k*32.5f;line(85,yy,600,yy,LIGHT);text(48,yy+4,DARK,GLUT_BITMAP_HELVETICA_10,"%.1f",maxoil*k/4);}int j=0;float bw=515.0f/fmax(1,n);for(int i=0;i<record_count;i++)if(records[i].stage==STAGE_PRESSING && records[i].has_end){float h=130*records[i].reading.oil_kg/maxoil;rect(85+j++*bw,515-h,fmaxf(1,bw-1),h,OIL);}text(85,535,DARK,GLUT_BITMAP_HELVETICA_12,"kg per observed batch | %d batches",n);}else{
     rect(85,375,515,140,IVORY);
     for(int k=0;k<=4;k++){float yy=515-k*32.5f;line(85,yy,600,yy,LIGHT);text(48,yy+4,DARK,GLUT_BITMAP_HELVETICA_10,"%.0f",oil_total*k/4);}
     text(48,370,DARK,GLUT_BITMAP_HELVETICA_10,"kg");
@@ -1245,7 +1246,7 @@ static void draw_analytics(void)
     for(int st=0;st<NUM_STAGES;st++){float y=372+st*27;text(655,y+12,DARK,GLUT_BITMAP_HELVETICA_12,"%s",stage_names[st]);progress(790,y,390,14,(double)monitors[st].completed/max,st==STAGE_PRESSING?GOLD:LEAF);text(1190,y+12,DARK,GLUT_BITMAP_HELVETICA_12,"%d",monitors[st].completed);}
     panel(30,560,1220,195);heading(45,585,"Material balance | observed pressing ends");
     double vals[]={oil_total,vegetable_water_total,pomace_total,debris_total,initial_total-oil_total-vegetable_water_total-pomace_total-debris_total};
-    Color cs[]={GOLD,STEEL,OLIVE,LEAF,LIGHT};const char *names[]={"Oil","Vegetable water","Pomace","Debris","Residual / wash loss"};
+    Color cs[]={OIL,STEEL,OLIVE,LEAF,LIGHT};const char *names[]={"Oil","Vegetable water","Pomace","Debris","Residual / wash loss"};
     float x=45;for(int i=0;i<5;i++){float w=initial_total>0?1185*(float)fmax(0,vals[i]/initial_total):0;rect(x,600,w,35,cs[i]);x+=w;}
     for(int i=0;i<5;i++){float xx=45+i*235;circle(xx+5,660,5,cs[i]);text(xx+15,665,DARK,GLUT_BITMAP_HELVETICA_12,"%s",names[i]);text(xx+15,690,DARK,GLUT_BITMAP_HELVETICA_18,"%.2f kg",vals[i]);}
     text(45,730,DARK,GLUT_BITMAP_HELVETICA_12,"Input %.2f kg | External wash water %.2f L | OpenMP: separate measured benchmark",initial_total,wash_water_total);
@@ -1294,7 +1295,7 @@ static void draw_passport(void)
         text(94,y+20,DARK,GLUT_BITMAP_HELVETICA_18,"%s",stage_names[st]);
         text(94,y+39,c,GLUT_BITMAP_HELVETICA_12,"%s",!r?"Not observed":r->dropped?"Dropped":r->has_end?"Completed":"In progress / transfer");
         if(r && r->has_end){
-            if(st==STAGE_PRESSING)text(320,y+25,GOLD,GLUT_BITMAP_HELVETICA_18,"%.2f kg oil",r->reading.oil_kg);
+            if(st==STAGE_PRESSING)text(320,y+25,OIL,GLUT_BITMAP_HELVETICA_18,"%.2f kg oil",r->reading.oil_kg);
             else text(320,y+25,DARK,GLUT_BITMAP_HELVETICA_18,"%.2f kg",r->reading.weight_kg);
             text(480,y+20,DARK,GLUT_BITMAP_HELVETICA_18,"%d ms",r->reading.reported_time_ms);
             text(480,y+39,GRAY,GLUT_BITMAP_HELVETICA_12,"PID %ld",(long)r->pid);
