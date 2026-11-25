@@ -835,7 +835,7 @@ static void draw_machine(int stage,float x,float y,int active)
     case STAGE_MALAXATION:
         solid(x+7,y+25,108,57,12,body);
         rect(x+14,y+34,94,38,DARK);
-        rect(x+17,y+53,88,16,OIL);
+        if(active) rect(x+17,y+53,88,16,OIL);   // empty when the stage is not working
         for(int i=0;i<4;i++)
             rotor(x+28+i*22,y+49,12,phase);
         break;
@@ -845,7 +845,7 @@ static void draw_machine(int stage,float x,float y,int active)
         solid(x+96,y+20,10,64,6,SHADE);
         float shift=active?8*(1+cosf(phase)):0;
         solid(x+55,y+20,14,19+shift,5,STEEL);
-        solid(x+31,y+39+shift,60,9,6,OIL);
+        solid(x+31,y+39+shift,60,9,6,active?OIL:SHADE);   // paste only while pressing
         solid(x+31,y+67,60,12,6,body);
         if(active) for(int i=0;i<3;i++)
             circle(x+62,y+80+fmodf(phase*8+i*7,16),3,OIL);
