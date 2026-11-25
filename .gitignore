@@ -29,3 +29,6 @@ gui
 .DS_Store
 
 run/
+
+# written by the dashboard when it closes
+asoura-session-summary.txt
