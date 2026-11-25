@@ -1,4 +1,6 @@
 *.o
+test_dashboard
+__pycache__/
 *.a
 *.so
 *.out
@@ -29,6 +31,8 @@ gui
 .DS_Store
 
 run/
+
+/release/
 
 # written by the dashboard when it closes
 asoura-session-summary.txt

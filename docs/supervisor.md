@@ -98,8 +98,8 @@ All with the real programs (stages, QC and the OpenGL dashboard) after the merge
 
 | Scenario | How | Result |
 |---|---|---|
-| Normal end | `sed 's/^FAULT_PROB_PCT.*/FAULT_PROB_PCT = 0/' configs/default.txt > /tmp/no_faults.txt` then `./supervisor /tmp/no_faults.txt .` | all olives processed (52 batches, 109.6 kg oil in 93 s), belt stopped and resumed between containers |
-| Faults and alarms | `./supervisor configs/default.txt .` | QC catches the injected faults, the Supervisor stops after `MAX_ALARMS` |
+| Normal end | `./supervisor configs/normal.txt .` | all olives processed (52 batches, 109.6 kg oil in 93 s), belt stopped and resumed between containers |
+| Faults and alarms | `./supervisor configs/alarm-demo.txt .` | QC catches the injected faults, the Supervisor stops after `MAX_ALARMS` |
 | Ctrl+C | press Ctrl+C while it runs | only the Supervisor reacts; every child stopped |
 | Time limit | `./supervisor configs/default.txt . & sleep 3; kill -ALRM $!; wait` | stops, report printed |
 | A stage crashes | from a second terminal: `pkill -SEGV -x washing` | detected via SIGCHLD, everyone stopped |
@@ -120,8 +120,11 @@ During development, before the other parts existed, the Supervisor was tested al
 
 The branches were merged into `main` on 25 Nov 2026. The Makefile conflict was resolved and the Supervisor now reads the config file with `load_config()`.
 
-### Still open
+### Final integration (Safiya)
 
-| What | Who |
+| Change | Why |
 |---|---|
-| The standalone `managed_shutdown()` and fault policy modules are tested but not used by the running Supervisor | Safiya |
+| Alarms go through the fault policy (`fault_policy_alarm`) instead of a simple counter | a duplicate alarm (same batch, stage and type) is not counted twice |
+| Shutdown uses `managed_shutdown()` with the same grace time, then `SIGKILL` | one tested shutdown for the whole project, every child is reaped once |
+| On a normal end the Supervisor sends `SIG_QC_DRAIN` (`SIGUSR2`) to QC and waits up to 5 s | QC finishes the readings still in `FIFO_QC`, so the last alarms and statistics are not lost |
+| The report uses the performance module | same numbers as QC; the time stops before the shutdown starts |

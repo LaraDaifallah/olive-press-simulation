@@ -37,7 +37,8 @@ cleaning washing crushing malaxation pressing: %: src/%.o $(STAGE_LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
 # Supervisor process with system telemetry
-supervisor: src/supervisor.o src/utils.o src/config.o src/telemetry.o
+supervisor: src/supervisor.o src/utils.o src/config.o src/telemetry.o \
+            src/fault_policy.o src/managed_shutdown.o src/performance.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
 # Quality Control process with official alarm telemetry
@@ -90,7 +91,9 @@ src/stage_runner.o src/reception.o: src/stage_runner.h src/stages.h src/config.h
 
 src/faults.o: src/faults.h
 src/config.o: src/config.h
-src/supervisor.o: src/config.h src/telemetry.h
+src/supervisor.o: src/config.h src/telemetry.h src/fault_policy.h src/managed_shutdown.h src/performance.h
+src/fault_policy.o: src/fault_policy.h
+src/managed_shutdown.o: src/managed_shutdown.h
 src/telemetry.o: src/telemetry.h
 src/performance.o: src/performance.h
 
@@ -123,6 +126,13 @@ test_handling test_extended: test
 run: all
 	./supervisor configs/default.txt .
 
+# No graphical display required. Real production/QC; only GUI is a test fixture.
+test_dashboard: tests/test_dashboard.c src/telemetry.h src/common.h
+	$(CC) $(CFLAGS) -o $@ tests/test_dashboard.c $(LDLIBS)
+
+regression: supervisor qc $(STAGE_BINS) test_dashboard
+	python3 tests/test_final_integration.py
+
 # Debug build
 debug:
 	$(MAKE) clean
@@ -130,6 +140,6 @@ debug:
 
 # Remove generated build files
 clean:
-	$(RM) src/*.o tests/*.o $(BIN) $(STAGE_BINS) benchmark_summary
+	$(RM) src/*.o tests/*.o $(BIN) $(STAGE_BINS) benchmark_summary test_dashboard
 
-.PHONY: all test test_handling test_extended run debug clean
+.PHONY: all test test_handling test_extended run debug clean regression

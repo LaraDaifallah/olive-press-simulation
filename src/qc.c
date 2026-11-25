@@ -26,6 +26,13 @@
 #include "telemetry.h"
 
 static volatile sig_atomic_t stop_requested = 0;
+static volatile sig_atomic_t drain_requested = 0;
+
+static void on_drain(int sig)
+{
+    (void)sig;
+    drain_requested = 1;
+}
 
 static void on_shutdown(int sig)
 {
@@ -67,7 +74,10 @@ static int setup_signals(void)
     signal(SIGINT, SIG_IGN);
     signal(SIGPIPE, SIG_IGN);
 
-    return sigaction(SIG_SHUTDOWN, &sa, NULL);
+    if (sigaction(SIG_SHUTDOWN, &sa, NULL) == -1)
+        return -1;
+    sa.sa_handler = on_drain;
+    return sigaction(SIG_QC_DRAIN, &sa, NULL);
 }
 
 static void initialize_status(GuiStatus *status)
@@ -405,7 +415,9 @@ int main(int argc, char *argv[])
 
     while (!stop_requested) {
 
-        int ready = poll(&input, 1, 200);
+        /* Drain mode is requested only after all production writers exited.
+         * Therefore an empty FIFO now proves the production stream is drained. */
+        int ready = poll(&input, 1, drain_requested ? 0 : 200);
 
         if (ready < 0) {
 
@@ -420,6 +432,11 @@ int main(int argc, char *argv[])
         }
 
         if (ready == 0) {
+
+            if (drain_requested) {
+                printf("[QC] Final drain complete; acknowledging via alarm-pipe EOF\n");
+                break;
+            }
 
             performance_update_gui(
                 &stats,

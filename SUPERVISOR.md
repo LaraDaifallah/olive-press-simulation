@@ -50,10 +50,12 @@ Commits on `feature/supervisor`, in order:
 | all olives processed | EOF from Pressing (Reception closed its pipe, the line drained) |
 | stopped by user | `SIGINT` (Ctrl+C). All children ignore `SIGINT` |
 | simulation time is over | `SIGALRM` |
-| too many quality alarms | `SIG_QC_ALARM` + `AlarmMsg` on the alarm pipe, counted up to `MAX_ALARMS` |
+| too many quality alarms | `SIG_QC_ALARM` + `AlarmMsg` on the alarm pipe, unique alarms counted by the fault policy up to `MAX_ALARMS` |
 | a process died unexpectedly | `SIGCHLD` + `waitpid(-1, WNOHANG)`, exit code != 0 or killed by a signal |
 
-Shutdown: `SIGTERM` to every live child → 2 s grace → `SIGKILL` to whoever is left → reap all (no zombies) → close pipes → `unlink` the FIFOs.
+Normal end: `SIG_QC_DRAIN` to QC so it finishes its queued readings (5 s max).
+
+Shutdown (`managed_shutdown()`): `SIGTERM` to every live child → 2 s grace → `SIGKILL` to whoever is left → reap all (no zombies) → close pipes → `unlink` the FIFOs.
 
 ---
 
@@ -110,9 +112,8 @@ During development the Supervisor was tested alone with small fake programs, bef
 
 ```bash
 make                                                        # build everything
-./supervisor configs/default.txt .                          # faults on: QC alarms, stops after MAX_ALARMS
-sed 's/^FAULT_PROB_PCT.*/FAULT_PROB_PCT = 0/' configs/default.txt > /tmp/no_faults.txt
-./supervisor /tmp/no_faults.txt .                           # normal end: all olives processed
+./supervisor configs/normal.txt .                           # normal end: all olives processed
+./supervisor configs/alarm-demo.txt .                       # many faults: QC alarms, stops after MAX_ALARMS
 ./supervisor configs/default.txt .                          # then press Ctrl+C
 ./supervisor configs/default.txt . & sleep 3; kill -ALRM $!; wait   # time limit
 pkill -SEGV -x washing                                      # from a second terminal while it runs: a stage crashes

@@ -17,6 +17,9 @@
 #define SIG_BELT_RESUME SIGUSR2     // reception tells cleaning the belt is back
 #define SIG_QC_ALARM    SIGUSR1     // qc tells the supervisor there is an alarm
 #define SIG_SHUTDOWN    SIGTERM     // supervisor tells everyone to stop
+// Supervisor requests a final QC drain only after every stage writer has exited.
+// QC acknowledges by closing its alarm pipe after forwarding all queued alarms.
+#define SIG_QC_DRAIN    SIGUSR2
 // the supervisor also uses SIGINT, SIGALRM and SIGCHLD, all children ignore SIGINT
 
 typedef enum {

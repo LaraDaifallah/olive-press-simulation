@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <poll.h>
+#include <time.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -20,15 +21,20 @@
 #include "utils.h"
 #include "config.h"
 #include "telemetry.h"
+#include "fault_policy.h"
+#include "managed_shutdown.h"
+#include "performance.h"
 
 #define MAX_CHILDREN 32
 #define MAX_CLEANERS 16
 #define GRACE_MS 2000
+#define QC_DRAIN_MS 5000
 
 typedef struct {
     pid_t pid;
     char name[32];
     int alive;
+    int status;
 } Child;
 
 static Child children[MAX_CHILDREN];
@@ -52,7 +58,9 @@ typedef enum {
     STOP_USER,
     STOP_TIME,
     STOP_ALARMS,
-    STOP_CHILD_FAILED
+    STOP_CHILD_FAILED,
+    STOP_QC_DRAIN_FAILED,
+    STOP_SHUTDOWN_FAILED
 } StopReason;
 
 static const char *stop_text[] = {
@@ -61,7 +69,9 @@ static const char *stop_text[] = {
     "stopped by user (Ctrl+C)",
     "simulation time is over",
     "too many quality alarms",
-    "a process died unexpectedly"
+    "a process died unexpectedly",
+    "QC final drain failed or timed out",
+    "child shutdown incomplete"
 };
 
 static volatile sig_atomic_t stop_reason = STOP_NONE;
@@ -110,6 +120,13 @@ static void catch_signal(int sig, void (*handler)(int))
 }
 
 static double t0;
+
+static double monotonic_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) < 0) return -1;
+    return (double)ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
 
 #define LOG(...) do { \
     printf("[%6.2fs] Supervisor: ", (now_ms() - t0) / 1000.0); \
@@ -354,6 +371,7 @@ static int reap_children(int shutting_down)
             continue;
 
         c->alive = 0;
+        c->status = status;
 
         if (WIFEXITED(status) &&
             WEXITSTATUS(status) == 0) {
@@ -389,38 +407,52 @@ static int reap_children(int shutting_down)
 }
 
 // Graceful shutdown followed by forced termination if needed.
-static void shutdown_children(void)
+static int shutdown_children(void)
 {
-    int i;
-    double deadline;
-
-    for (i = 0; i < num_children; i++)
-        if (children[i].alive && strcmp(children[i].name, "gui") != 0)
-            kill(children[i].pid, SIG_SHUTDOWN);
-
-    deadline = now_ms() + GRACE_MS;
-
-    while (count_alive() > 0 &&
-           now_ms() < deadline) {
-
-        reap_children(1);
-        usleep(50000);
+    ShutdownChild owned[MAX_CHILDREN] = {0};
+    int map[MAX_CHILDREN], count = 0;
+    for (int i = 0; i < num_children; i++) {
+        if (strcmp(children[i].name, "gui") == 0) continue;
+        map[count] = i;
+        owned[count].pid = children[i].pid;
+        owned[count].reaped = !children[i].alive;
+        owned[count].status = children[i].status;
+        count++;
     }
-
-    for (i = 0; i < num_children; i++)
-        if (children[i].alive && strcmp(children[i].name, "gui") != 0) {
-
-            LOG("%-12s did not stop, sending SIGKILL",
-                children[i].name);
-
-            kill(children[i].pid, SIGKILL);
-        }
-
-    while (count_alive() > 0) {
-
-        reap_children(1);
-        usleep(10000);
+    // Normal event-loop reaping is over; only the helper owns waitpid now.
+    int result = managed_shutdown(owned, (size_t)count, GRACE_MS, GRACE_MS);
+    for (int j = 0; j < count; j++) {
+        Child *c = &children[map[j]];
+        c->alive = !owned[j].reaped;
+        c->status = owned[j].status;
+        if (owned[j].kill_sent) LOG("%-12s needed SIGKILL", c->name);
+        if (!owned[j].reaped) LOG("%-12s remains unresolved, error=%d", c->name, owned[j].error);
     }
+    return result;
+}
+
+static int production_alive(void)
+{
+    for (int i = 0; i < num_children; i++)
+        if (children[i].alive && strcmp(children[i].name, "qc") != 0 &&
+            strcmp(children[i].name, "gui") != 0) return 1;
+    return 0;
+}
+
+/* Retain partial records on each nonblocking stream between poll iterations.
+ * 1=record, 0=not ready, 2=clean EOF, -1=error/truncated EOF. */
+static int read_record(int fd, void *record, size_t size, size_t *used)
+{
+    while (*used < size) {
+        ssize_t n = read(fd, (char *)record + *used, size - *used);
+        if (n > 0) *used += (size_t)n;
+        else if (n == 0) return *used == 0 ? 2 : -1;
+        else if (errno == EINTR) continue;
+        else if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        else return -1;
+    }
+    *used = 0;
+    return 1;
 }
 
 int main(int argc, char *argv[])
@@ -440,13 +472,15 @@ int main(int argc, char *argv[])
 
     Batch b;
 
-    int batches_done = 0;
-    int total_alarms = 0;
+    PerformanceStats stats;
+    FaultPolicy policy;
 
     int alarms_per_stage[NUM_STAGES] = { 0 };
 
-    float total_oil = 0;
-    float total_latency = 0;
+    AlarmMsg pending_alarm;
+    size_t batch_bytes = 0, alarm_bytes = 0;
+    int production_eof = 0, drain_requested = 0, qc_eof = 0;
+    double drain_deadline = 0, production_end_ms = 0;
 
     if (argc < 2 || argc > 3) {
 
@@ -474,6 +508,12 @@ int main(int argc, char *argv[])
 
     if (validate_process_limits(&cfg) != 0)
         return EXIT_FAILURE;
+
+    if (fault_policy_init(&policy, cfg.max_alarms) < 0 ||
+        performance_init(&stats, t0) < 0) {
+        fprintf(stderr, "Supervisor: invalid alarm policy or timing\n");
+        return EXIT_FAILURE;
+    }
 
     LOG("PID %d, config = %s", getpid(), cfg_file);
 
@@ -508,7 +548,7 @@ int main(int argc, char *argv[])
              "%d",
              alarm_pipe[1]);
 
-    start_child(
+    pid_t qc_pid = start_child(
         "qc",
         bin_dir,
         "qc",
@@ -597,7 +637,8 @@ int main(int argc, char *argv[])
         alarm_pipe[0]
     );
 
-    if (fcntl(alarm_pipe[0], F_SETFL, O_NONBLOCK) == -1) {
+    if (fcntl(alarm_pipe[0], F_SETFL, O_NONBLOCK) == -1 ||
+        fcntl(pipes[STAGE_PRESSING][0], F_SETFL, O_NONBLOCK) == -1) {
         perror("fcntl alarm pipe");
         stop_reason = STOP_CHILD_FAILED;
     }
@@ -634,20 +675,41 @@ int main(int argc, char *argv[])
         }
 
         alarm_flag = 0;
-        AlarmMsg a;
-        ssize_t n;
-        while ((n = read(alarm_pipe[0], &a, sizeof a)) == (ssize_t)sizeof a) {
-            total_alarms++;
-            if (a.stage >= STAGE_RECEPTION && a.stage < NUM_STAGES)
-                alarms_per_stage[a.stage]++;
-            LOG("ALARM %d/%d from QC: batch %d, %s, type %d, value %.1f",
-                total_alarms, cfg.max_alarms, a.batch_id,
-                (a.stage >= STAGE_RECEPTION && a.stage < NUM_STAGES)
-                    ? stage_name(a.stage) : "unknown", a.type, a.value);
+        if (!qc_eof) {
+            int record;
+            while ((record = read_record(alarm_pipe[0], &pending_alarm,
+                                          sizeof pending_alarm, &alarm_bytes)) == 1) {
+                FaultAction action = fault_policy_alarm(&policy, &pending_alarm);
+                if (action == FAULT_DUPLICATE) {
+                    LOG("duplicate alarm ignored: batch=%d stage=%d type=%d",
+                        pending_alarm.batch_id, pending_alarm.stage, pending_alarm.type);
+                    continue;
+                }
+                if (policy.reason != FAULT_REASON_INVALID_EVENT &&
+                    policy.reason != FAULT_REASON_HISTORY_FULL) {
+                    alarms_per_stage[pending_alarm.stage]++;
+                    LOG("ALARM %zu/%d: batch %d, %s, type %d, value %.1f",
+                        policy.unique_alarms, cfg.max_alarms, pending_alarm.batch_id,
+                        stage_name(pending_alarm.stage), pending_alarm.type, pending_alarm.value);
+                }
+                if (action == FAULT_REQUEST_SHUTDOWN) {
+                    LOG("fault policy: %s", fault_policy_reason(policy.reason));
+                    if (stop_reason == STOP_NONE) stop_reason = STOP_ALARMS;
+                    break;
+                }
+            }
+            if (record == -1 && stop_reason == STOP_NONE) {
+                LOG("alarm stream error or truncated message");
+                stop_reason = STOP_CHILD_FAILED;
+            } else if (record == 2) {
+                qc_eof = 1;
+                inputs[0].fd = -1;
+                if (!drain_requested && stop_reason == STOP_NONE) {
+                    LOG("QC alarm channel closed before a drain request");
+                    stop_reason = STOP_CHILD_FAILED;
+                }
+            }
         }
-        if (cfg.max_alarms > 0 && total_alarms >= cfg.max_alarms &&
-            stop_reason == STOP_NONE)
-            stop_reason = STOP_ALARMS;
 
         child_flag = 0;
         if (reap_children(0) && stop_reason == STOP_NONE)
@@ -657,18 +719,48 @@ int main(int argc, char *argv[])
             break;
 
         if (ready > 0 && (inputs[1].revents & (POLLIN | POLLHUP))) {
-            n = read(inputs[1].fd, &b, sizeof b);
-            if (n == (ssize_t)sizeof b) {
-                batches_done++;
-                total_oil += b.oil_kg;
-                total_latency += (float)(b.end_ms - b.start_ms);
+            int record = read_record(inputs[1].fd, &b, sizeof b, &batch_bytes);
+            if (record == 1) {
+                if (performance_record(&stats, &b) != 1) {
+                    LOG("invalid completed-batch metrics");
+                    stop_reason = STOP_CHILD_FAILED;
+                    break;
+                }
                 LOG("batch %2d finished, oil = %.2f kg, latency = %.0f ms",
                     b.id, b.oil_kg, b.end_ms - b.start_ms);
-            } else if (n == 0 && stop_reason == STOP_NONE) {
+            } else if (record == 2) {
+                production_eof = 1;
+                production_end_ms = now_ms();
+                inputs[1].fd = -1;
+                double current = monotonic_ms();
+                if (current < 0) stop_reason = STOP_QC_DRAIN_FAILED;
+                else drain_deadline = current + QC_DRAIN_MS;
+            } else if (record == -1) {
+                LOG("completion stream error or truncated message");
+                stop_reason = STOP_CHILD_FAILED;
+            }
+        }
+        /* Every stage must have exited: no writer can add a later QC record. */
+        if (production_eof && stop_reason == STOP_NONE) {
+            Child *qc_child = find_child(qc_pid);
+            if (!drain_requested && !production_alive()) {
+                if (!qc_child || !qc_child->alive || kill(qc_pid, SIG_QC_DRAIN) < 0) {
+                    stop_reason = STOP_QC_DRAIN_FAILED;
+                } else {
+                    drain_requested = 1;
+                    LOG("production writers finished; requesting final QC drain");
+                }
+            }
+            if (drain_requested && qc_eof && qc_child && !qc_child->alive &&
+                WIFEXITED(qc_child->status) && WEXITSTATUS(qc_child->status) == 0) {
+                LOG("QC drain acknowledged: alarm pipe EOF and clean QC exit");
                 stop_reason = STOP_DONE;
-            } else if (n != 0 && (n > 0 || errno != EINTR)) {
-                if (stop_reason == STOP_NONE)
-                    stop_reason = STOP_CHILD_FAILED;
+            } else if (stop_reason == STOP_NONE) {
+                double current = monotonic_ms();
+                if (current < 0 || current >= drain_deadline) {
+                    LOG("timed out waiting for final QC drain");
+                    stop_reason = STOP_QC_DRAIN_FAILED;
+                }
             }
         }
         if (ready > 0 && ((inputs[0].revents | inputs[1].revents) &
@@ -682,15 +774,23 @@ int main(int argc, char *argv[])
         stop_reason = STOP_CHILD_FAILED;
 
     alarm(0);
+    double report_end_ms = production_end_ms > 0 ? production_end_ms : now_ms();
+    if (policy.state == FAULT_RUNNING) fault_policy_stop(&policy);
 
     LOG("stopping: %s", stop_text[stop_reason]);
     char stop_message[96];
-    snprintf(stop_message, sizeof stop_message, "%s; alarms=%d",
-             stop_text[stop_reason], total_alarms);
+    snprintf(stop_message, sizeof stop_message, "%s; alarms=%zu",
+             stop_text[stop_reason], policy.unique_alarms);
     telemetry_emit_system(EVENT_SYSTEM_STOPPING, NUM_STAGES,
                           stop_reason, stop_message);
 
-    shutdown_children();
+    int shutdown_result = shutdown_children();
+    if (shutdown_result != 0) {
+        stop_reason = STOP_SHUTDOWN_FAILED;
+        snprintf(stop_message, sizeof stop_message, "%s", stop_text[stop_reason]);
+    } else {
+        fault_policy_mark_stopped(&policy);
+    }
 
     telemetry_emit_system(EVENT_SYSTEM_FINISHED, NUM_STAGES,
                           stop_reason, stop_message);
@@ -706,21 +806,19 @@ int main(int argc, char *argv[])
            stop_text[stop_reason]);
 
     printf(" Running time     : %.1f s\n",
-           (now_ms() - t0) / 1000.0);
+           (report_end_ms - t0) / 1000.0);
 
-    printf(" Batches finished : %d\n",
-           batches_done);
+    printf(" Batches finished : %zu\n", stats.batches_done);
 
     printf(" Olive oil        : %.2f kg\n",
-           total_oil);
+           stats.total_oil_kg);
 
-    if (batches_done > 0)
+    printf(" Avg latency      : %.0f ms per batch\n", performance_avg_latency_ms(&stats));
+    printf(" Throughput       : %.2f batches/min\n",
+           performance_throughput_per_min(&stats, report_end_ms));
+    printf(" Children alive   : %d (excluding final dashboard)\n", count_alive());
 
-        printf(" Avg latency      : %.0f ms per batch\n",
-               total_latency / batches_done);
-
-    printf(" Quality alarms   : %d",
-           total_alarms);
+    printf(" Quality alarms   : %zu", policy.unique_alarms);
 
     for (s = 0; s < NUM_STAGES; s++)
 

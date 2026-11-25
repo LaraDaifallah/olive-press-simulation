@@ -1,0 +1,51 @@
+# ============================================================
+#  Olive press simulation - default configuration
+#  Format:  KEY = value     or     KEY = min-max
+#  Lines starting with # are comments. Units are in the key names.
+# ============================================================
+
+# ---- simulation control ----
+NUM_CONTAINERS      = 3
+SIM_DURATION_SEC    = 120       # 0 = run until all containers are empty
+MAX_ALARMS          = 5         # shutdown after this many alarms
+FAULT_PROB_PCT = 20
+
+# ---- reception ----
+CONTAINER_KG        = 200-300
+CHUNK_KG            = 10-20
+
+# ---- processing time per stage (ms) ----
+RECEPTION_TIME_MS   = 200-500
+CLEANING_TIME_MS    = 500-1000
+WASHING_TIME_MS     = 800-1500
+CRUSHING_TIME_MS    = 1000-2000
+MALAXATION_TIME_MS  = 2000-4000
+PRESSING_TIME_MS    = 2000-3500
+
+# ---- NORMAL temperature range per stage (C) ----
+RECEPTION_TEMP_C    = 15-25
+CLEANING_TEMP_C     = 15-25
+WASHING_TEMP_C      = 15-25
+CRUSHING_TEMP_C     = 20-28
+MALAXATION_TEMP_C   = 18-27       # above 27 the oil is not cold extracted
+PRESSING_TEMP_C     = 22-28
+
+# ---- NORMAL pressure range per stage (bar) ----
+RECEPTION_PRESSURE  = 1-2
+CLEANING_PRESSURE   = 1-2
+WASHING_PRESSURE    = 1-3
+CRUSHING_PRESSURE   = 5-15
+MALAXATION_PRESSURE = 1-2
+PRESSING_PRESSURE   = 100-400
+
+# ---- process ratios ----
+DEBRIS_PCT          = 1-3
+WASH_LOSS_PCT       = 0.5-1
+WATER_PER_KG        = 0.2-0.5       # litres per kg
+OIL_PCT             = 12-18
+VEG_WATER_PCT       = 40-50
+
+# ---- workers per stage (default 1) - extra workers for the bottleneck ----
+MALAXATION_WORKERS  = 2
+PRESSING_WORKERS    = 2
+
