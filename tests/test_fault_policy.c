@@ -7,7 +7,9 @@ int main(void)
 {
     FaultPolicy p;
     AlarmMsg a = {3, STAGE_CRUSHING, ALARM_PRESSURE, 99};
-    assert(fault_policy_init(&p, 0) == -1);
+    assert(fault_policy_init(&p, -1) == -1);
+    assert(fault_policy_init(&p, 0) == 0);
+    assert(fault_policy_alarm(&p, &a) == FAULT_KEEP_RUNNING);
     assert(fault_policy_init(NULL, 1) == -1);
     assert(fault_policy_init(&p, 3) == 0);
     assert(fault_policy_mark_stopped(&p) == -1);

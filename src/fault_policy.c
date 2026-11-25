@@ -10,7 +10,7 @@ static FaultAction stop(FaultPolicy *p, FaultStopReason reason)
 
 int fault_policy_init(FaultPolicy *p, int limit)
 {
-    if (!p || limit < 1) return -1;
+    if (!p || limit < 0) return -1;
     *p = (FaultPolicy){.state = FAULT_RUNNING, .alarm_limit = limit};
     return 0;
 }
@@ -38,7 +38,7 @@ FaultAction fault_policy_alarm(FaultPolicy *p, const AlarmMsg *a)
     if (p->unique_alarms == FAULT_HISTORY_CAPACITY)
         return stop(p, FAULT_REASON_HISTORY_FULL);
     p->history[p->unique_alarms++] = (FaultKey){a->batch_id, a->stage, a->type};
-    if (p->unique_alarms >= (size_t)p->alarm_limit)
+    if (p->alarm_limit > 0 && p->unique_alarms >= (size_t)p->alarm_limit)
         return stop(p, FAULT_REASON_LIMIT);
     return FAULT_KEEP_RUNNING;
 }

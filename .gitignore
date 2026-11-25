@@ -1,4 +1,6 @@
 *.o
+test_dashboard
+__pycache__/
 *.a
 *.so
 *.out
@@ -27,3 +29,9 @@ gui
 *~
 .#*
 .DS_Store
+
+# Test stubs
+stubs/
+run/
+
+/release/

@@ -24,9 +24,10 @@ typedef struct {
     FaultKey history[FAULT_HISTORY_CAPACITY];
 } FaultPolicy;
 
-/* limit >=1. Use cfg.max_alarms after validating it for this policy.
+/* limit >=0. Use cfg.max_alarms after validating it for this policy.
  * limit=1 is the conservative demo: stop on the first valid alarm.
- * Zero is rejected rather than guessing its undefined team meaning. */
+ * Zero disables the count threshold, matching the Supervisor's existing meaning.
+ * Critical/invalid events and bounded history exhaustion still request stop. */
 int fault_policy_init(FaultPolicy *policy, int limit);
 FaultAction fault_policy_alarm(FaultPolicy *policy, const AlarmMsg *alarm);
 FaultAction fault_policy_stop(FaultPolicy *policy); /* Ctrl+C/time/IPC failure */
