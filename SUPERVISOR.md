@@ -1,25 +1,22 @@
-# Supervisor branch (Lara) — read this before merging
+# Supervisor (Lara)
 
 This branch has the **Supervisor**: the process that starts every other process, connects them, watches them while the press runs, stops everything safely and prints the final report.
 
-**Status: done and tested.** It works alone (with fake stage programs) and together with Shatha's real stages (tested with a local merge of `feature/stages`).
+**Status: done, merged into `main` and tested** with the real stages, QC and OpenGL dashboard.
 
-The full list of decisions with the alternatives we rejected is in [`docs/supervisor.md`](docs/supervisor.md). This file is the short version plus what you need to merge.
+The full list of decisions with the alternatives we rejected is in [`docs/supervisor.md`](docs/supervisor.md). This file is the short version.
 
 ---
 
-## 1. What is in this branch
+## 1. What the Supervisor part added
 
 | File | What changed |
 |---|---|
 | `src/supervisor.c` | **new**, the Supervisor |
-| `tests/stub_stage.c` | **new**, fake stage / QC / GUI programs to test the Supervisor alone |
-| `docs/supervisor.md` | **new**, decisions, tests and the merge guide |
-| `Makefile` | adds `supervisor`, `stubs` and `run-stubs` |
-| `.gitignore` | ignores `stubs/` and `run/` |
-| `src/common.h`, `src/stages.c`, `src/stages.h`, `src/utils.c`, `src/utils.h`, `tests/test_stages.c` | **comments only**, the code is the same as `main` |
+| `docs/supervisor.md` | **new**, decisions and tests |
+| `Makefile` | adds `supervisor` |
 
-Commits, in order:
+Commits on `feature/supervisor`, in order:
 
 | Commit | What |
 |---|---|
@@ -99,38 +96,31 @@ Two things to watch:
 - **Write the `AlarmMsg` before sending the signal**, so the details are already in the pipe when the Supervisor wakes up.
 - **Open `FIFO_QC` so you do not get an early EOF.** A FIFO reader gets EOF when all writers are closed at the same moment (for example when a stage finishes). Opening it with `O_RDWR` keeps one writer open, so `read()` keeps waiting instead.
 
-The fake `qc` and `gui` in `tests/stub_stage.c` show the arguments and the alarm order (message first, then signal). They open `FIFO_QC` read-only because they are only for testing.
-
 ---
 
-## 5. How to merge
+## 5. Merge
 
-The full step-by-step guide with the resolved Makefile is in **[`docs/supervisor.md` → Merge guide](docs/supervisor.md#merge-guide-for-whoever-merges-into-main)**. Short version:
+Merged into `main` on 25 Nov 2026. The Makefile conflict with `feature/stages` was resolved and the Supervisor reads the config file with `load_config()`.
 
-1. **Makefile conflict** with `feature/stages`: keep both sides. The final Makefile is written in the guide, ready to copy.
-2. **In `src/supervisor.c`**: add `#include "config.h"`, replace `default_config(&cfg);` with `if (load_config(cfg_file, &cfg) == -1) exit(1);` and delete `default_config()`. **No error appears if you forget this**, the Supervisor just keeps the fixed values (30 s, 5 alarms).
-3. The comment-only changes in `common.h`, `stages.c`, `stages.h`, `utils.*`, `test_stages.c` merge without conflicts (we checked).
-4. Safiya's PR #1 also changes `README.md` and `Makefile`, so expect conflicts there.
-
-We applied this guide exactly as written on a test merge: no conflicts left, no warnings, and the press ran with the real stages.
+During development the Supervisor was tested alone with small fake programs, before the other parts were ready. They were removed after the merge, so every test below uses the real programs.
 
 ---
 
 ## 6. How to test
 
 ```bash
-make run-stubs                                              # normal end
-./supervisor configs/default.txt stubs                      # then press Ctrl+C
-STUB_ALARMS=1 ./supervisor configs/default.txt stubs        # too many alarms
-STUB_CRASH=washing ./supervisor configs/default.txt stubs   # a stage crashes
-./supervisor configs/default.txt stubs & sleep 1; kill -ALRM $!; wait   # time limit
-ps aux | grep stubs/                                        # only the grep line = no leftovers
+make                                                        # build everything
+./supervisor configs/default.txt .                          # faults on: QC alarms, stops after MAX_ALARMS
+sed 's/^FAULT_PROB_PCT.*/FAULT_PROB_PCT = 0/' configs/default.txt > /tmp/no_faults.txt
+./supervisor /tmp/no_faults.txt .                           # normal end: all olives processed
+./supervisor configs/default.txt .                          # then press Ctrl+C
+./supervisor configs/default.txt . & sleep 3; kill -ALRM $!; wait   # time limit
+pkill -SEGV -x washing                                      # from a second terminal while it runs: a stage crashes
 ```
 
-After the merge, with the real stages (until the real `qc` and `gui` exist):
+At the end of every run the dashboard stays open to show the results. Close its window to get the terminal back. Then check that nothing is left:
 
 ```bash
-make all stubs
-mkdir -p run && cp reception cleaning washing crushing malaxation pressing run/ && cp stubs/qc stubs/gui run/
-./supervisor configs/default.txt run
+ps aux | grep -E "reception|cleaning|washing|crushing|malaxation|pressing|qc|gui" | grep -v grep   # nothing
+ls /tmp/olive_*                                                                                  # no such file
 ```

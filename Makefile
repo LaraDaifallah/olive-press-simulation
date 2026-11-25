@@ -25,10 +25,6 @@ TEST_BINS = test_stages test_faults test_performance test_summary \
 # Main programs
 BIN = supervisor qc gui $(TEST_BINS)
 
-# Isolated supervisor testing programs
-STUB_NAMES = reception cleaning washing crushing malaxation pressing qc gui
-STUBS = $(addprefix stubs/,$(STUB_NAMES))
-
 # Default build
 all: $(BIN) $(STAGE_BINS)
 
@@ -127,16 +123,6 @@ test_handling test_extended: test
 run: all
 	./supervisor configs/default.txt .
 
-# Optional isolated supervisor tests
-stubs: $(STUBS)
-
-$(STUBS): tests/stub_stage.o src/utils.o
-	@mkdir -p stubs
-	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
-
-run-stubs: supervisor stubs
-	./supervisor configs/default.txt stubs
-
 # Debug build
 debug:
 	$(MAKE) clean
@@ -145,6 +131,5 @@ debug:
 # Remove generated build files
 clean:
 	$(RM) src/*.o tests/*.o $(BIN) $(STAGE_BINS) benchmark_summary
-	$(RM) -r stubs
 
-.PHONY: all test test_handling test_extended run stubs run-stubs debug clean
+.PHONY: all test test_handling test_extended run debug clean

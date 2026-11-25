@@ -591,7 +591,6 @@ olive-press-simulation/
 |   |-- test_summary.c
 |   |-- demo_fault_handling.c
 |   |-- benchmark_summary.c
-|   |-- stub_stage.c
 |
 |-- configs/
 |   |-- default.txt
@@ -666,17 +665,6 @@ OMP_NUM_THREADS=2 ./benchmark_summary 100
 ```bash
 make debug
 ```
-
-### Isolated Supervisor Test
-```bash
-make run-stubs
-```
-
-Stub processes are intended only for isolated testing.
-
-They must not replace actual production processes in the final
-
-simulation.
 
 ---
 ## 16. Integration Test Results

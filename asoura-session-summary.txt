@@ -1,0 +1,9 @@
+Asoura - last observed session
+QC snapshot available: yes
+Completed: 50
+Oil: 113.19 kg
+Alarms: 0
+Observed pressing ends: 50
+Detected telemetry gaps: 0
+Supervisor event: all olives processed; alarms=0
+Snapshot only; supervisor report is authoritative.
