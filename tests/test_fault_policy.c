@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
-#include "fault_policy.h"
+#include "faults.h"
 
 int main(void)
 {
@@ -14,9 +14,6 @@ int main(void)
     assert(fault_policy_init(&p, 3) == 0);
     assert(fault_policy_mark_stopped(&p) == -1);
     assert(fault_policy_alarm(&p, &a) == FAULT_KEEP_RUNNING);
-    assert(fault_policy_batch_flagged(&p, 3) == 1);
-    assert(fault_policy_batch_flagged(&p, 4) == 0);
-    assert(fault_policy_batch_flagged(&p, -1) == -1);
     assert(fault_policy_alarm(&p, &a) == FAULT_DUPLICATE && p.unique_alarms == 1);
     a.value = 100; /* Same symptom for same batch/stage still counted once. */
     assert(fault_policy_alarm(&p, &a) == FAULT_DUPLICATE);
@@ -36,7 +33,6 @@ int main(void)
     a = (AlarmMsg){-1, STAGE_CLEANING, ALARM_STAGE_DOWN, 0};
     assert(fault_policy_alarm(&p, &a) == FAULT_REQUEST_SHUTDOWN);
     assert(p.reason == FAULT_REASON_STAGE_DOWN);
-    assert(fault_policy_batch_flagged(&p, 0) == 0);
     assert(fault_policy_init(&p, 1000) == 0);
     a.type = ALARM_PRESSURE; /* Missing batch ID invalid for sensor alarms. */
     assert(fault_policy_alarm(&p, &a) == FAULT_REQUEST_SHUTDOWN);

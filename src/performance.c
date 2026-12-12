@@ -53,14 +53,6 @@ double performance_throughput_per_min(const PerformanceStats *stats,
            * 60000.0;
 }
 
-double performance_speedup(double sequential_ms, double parallel_ms)
-{
-    if (!isfinite(sequential_ms) || !isfinite(parallel_ms) ||
-        sequential_ms <= 0 || parallel_ms <= 0)
-        return 0;
-    double ratio = sequential_ms / parallel_ms;
-    return isfinite(ratio) ? ratio : 0;
-}
 
 int performance_update_gui(const PerformanceStats *stats, double observed_ms,
                            GuiStatus *status)
@@ -80,4 +72,31 @@ int performance_update_gui(const PerformanceStats *stats, double observed_ms,
     status->avg_latency_ms = (float)average;
     status->throughput_per_min = (float)throughput;
     return 0;
+}
+
+// production summary, build with -fopenmp for the parallel one
+ProductionTotals production_summary_serial(const ProductionRecord *rows, size_t n)
+{
+    double latency = 0, oil = 0;
+    for (size_t i = 0; i < n; i++) {
+        latency += rows[i].latency_ms;
+        oil += rows[i].oil_kg;
+    }
+    return (ProductionTotals){latency, oil};
+}
+
+ProductionTotals production_summary_parallel(const ProductionRecord *rows, size_t n)
+{
+    double latency = 0, oil = 0;
+    /* From the course reduction example: each thread has private partial sums.
+     * if(): small inputs stay on one thread, starting threads costs more than the sum. */
+#ifdef _OPENMP
+    #pragma omp parallel for if(n >= SUMMARY_PARALLEL_MIN) default(none) shared(rows, n) \
+        reduction(+:latency, oil) schedule(static)
+#endif
+    for (size_t i = 0; i < n; i++) {
+        latency += rows[i].latency_ms;
+        oil += rows[i].oil_kg;
+    }
+    return (ProductionTotals){latency, oil};
 }

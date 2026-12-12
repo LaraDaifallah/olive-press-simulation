@@ -21,7 +21,7 @@
 #include "utils.h"
 #include "config.h"
 #include "telemetry.h"
-#include "fault_policy.h"
+#include "faults.h"
 #include "managed_shutdown.h"
 #include "performance.h"
 
@@ -42,6 +42,7 @@ static int num_children = 0;
 
 static int pipes[NUM_STAGES][2];
 static int alarm_pipe[2];
+static int ticket_pipe[2];   // supervisor gives reception one ticket per free place
 
 static const char *prog_names[NUM_STAGES] = {
     "reception",
@@ -56,7 +57,6 @@ typedef enum {
     STOP_NONE = 0,
     STOP_DONE,
     STOP_USER,
-    STOP_TIME,
     STOP_ALARMS,
     STOP_CHILD_FAILED,
     STOP_QC_DRAIN_FAILED,
@@ -67,7 +67,6 @@ static const char *stop_text[] = {
     "-",
     "all olives processed",
     "stopped by user (Ctrl+C)",
-    "simulation time is over",
     "too many quality alarms",
     "a process died unexpectedly",
     "QC final drain failed or timed out",
@@ -75,8 +74,6 @@ static const char *stop_text[] = {
 };
 
 static volatile sig_atomic_t stop_reason = STOP_NONE;
-static volatile sig_atomic_t alarm_flag = 0;
-static volatile sig_atomic_t child_flag = 0;
 
 static void on_sigint(int sig)
 {
@@ -85,23 +82,10 @@ static void on_sigint(int sig)
         stop_reason = STOP_USER;
 }
 
-static void on_sigalrm(int sig)
+// these two only wake up poll(), the loop then reads the pipes and reaps
+static void wake_up(int sig)
 {
     (void) sig;
-    if (stop_reason == STOP_NONE)
-        stop_reason = STOP_TIME;
-}
-
-static void on_qc_alarm(int sig)
-{
-    (void) sig;
-    alarm_flag = 1;
-}
-
-static void on_sigchld(int sig)
-{
-    (void) sig;
-    child_flag = 1;
 }
 
 static void catch_signal(int sig, void (*handler)(int))
@@ -206,6 +190,14 @@ static void remove_fifos(void)
     unlink(FIFO_TELEMETRY);
 }
 
+// let reception put one more batch on the belt
+static void give_ticket(void)
+{
+    // reception may be gone already, then the ticket is not needed
+    if (write(ticket_pipe[1], "t", 1) == -1 && errno != EPIPE)
+        perror("ticket");
+}
+
 // Start a child with a variable-length argument list.
 static pid_t start_child_args(const char *name,
                               const char *bin_dir,
@@ -298,21 +290,25 @@ static pid_t start_child(const char *name,
 static pid_t start_reception(const char *bin_dir,
                              const char *cfg_file,
                              int out_fd,
+                             int ticket_fd,
                              const pid_t cleaners[],
                              int num_cleaners)
 {
     char out_str[16];
+    char ticket_str[16];
     char pid_strings[MAX_CLEANERS][32];
 
-    char *args[MAX_CLEANERS + 4];
+    char *args[MAX_CLEANERS + 5];
 
     int n = 0;
 
     snprintf(out_str, sizeof out_str, "%d", out_fd);
+    snprintf(ticket_str, sizeof ticket_str, "%d", ticket_fd);
 
     args[n++] = "reception";
     args[n++] = (char *) cfg_file;
     args[n++] = out_str;
+    args[n++] = ticket_str;
 
     for (int i = 0; i < num_cleaners; i++) {
 
@@ -517,12 +513,20 @@ int main(int argc, char *argv[])
 
     LOG("PID %d, config = %s", getpid(), cfg_file);
 
+    // show what was read so a config change is easy to check
+    LOG("workers: reception %d, cleaning %d, washing %d, crushing %d, "
+        "malaxation %d, pressing %d",
+        cfg.workers[STAGE_RECEPTION], cfg.workers[STAGE_CLEANING],
+        cfg.workers[STAGE_WASHING], cfg.workers[STAGE_CRUSHING],
+        cfg.workers[STAGE_MALAXATION], cfg.workers[STAGE_PRESSING]);
+    LOG("containers: %d, batches inside the press at once: %d",
+        cfg.num_containers, cfg.max_in_flight);
+
     // Install signal handlers before creating children.
     signal(SIGPIPE, SIG_IGN);
     catch_signal(SIGINT, on_sigint);
-    catch_signal(SIGALRM, on_sigalrm);
-    catch_signal(SIG_QC_ALARM, on_qc_alarm);
-    catch_signal(SIGCHLD, on_sigchld);
+    catch_signal(SIG_QC_ALARM, wake_up);
+    catch_signal(SIGCHLD, wake_up);
 
     // Create pipeline communication channels.
     for (s = 0; s < NUM_STAGES; s++)
@@ -622,14 +626,36 @@ int main(int argc, char *argv[])
         }
     }
 
+    // tickets are made after the stages so only reception gets the read end
+    if (pipe(ticket_pipe) == -1) {
+
+        perror("pipe");
+        exit(3);
+    }
+
+    // reception must not keep the write end, it would give itself tickets
+    if (fcntl(ticket_pipe[1], F_SETFD, FD_CLOEXEC) == -1 ||
+        fcntl(ticket_pipe[1], F_SETFL, O_NONBLOCK) == -1) {
+
+        perror("fcntl ticket pipe");
+        exit(3);
+    }
+
+    // one ticket for every place in the press
+    for (int t = 0; t < cfg.max_in_flight; t++)
+        give_ticket();
+
     // Start Reception with all Cleaning worker PIDs.
     start_reception(
         bin_dir,
         cfg_file,
         pipes[STAGE_RECEPTION][1],
+        ticket_pipe[0],
         cleaning_pids,
         num_cleaners
     );
+
+    close(ticket_pipe[0]);
 
     // Keep only the final production pipe and QC alarm pipe.
     close_pipes_except(
@@ -642,9 +668,6 @@ int main(int argc, char *argv[])
         perror("fcntl alarm pipe");
         stop_reason = STOP_CHILD_FAILED;
     }
-
-    if (cfg.sim_duration_sec > 0)
-        alarm(cfg.sim_duration_sec);
 
     telemetry_emit_system(EVENT_PROCESS_READY, NUM_STAGES, 0,
                           "Supervisor ready");
@@ -674,7 +697,6 @@ int main(int argc, char *argv[])
             next_status_ms = now_ms() + 1000.0;
         }
 
-        alarm_flag = 0;
         if (!qc_eof) {
             int record;
             while ((record = read_record(alarm_pipe[0], &pending_alarm,
@@ -711,7 +733,6 @@ int main(int argc, char *argv[])
             }
         }
 
-        child_flag = 0;
         if (reap_children(0) && stop_reason == STOP_NONE)
             stop_reason = STOP_CHILD_FAILED;
 
@@ -728,6 +749,7 @@ int main(int argc, char *argv[])
                 }
                 LOG("batch %2d finished, oil = %.2f kg, latency = %.0f ms",
                     b.id, b.oil_kg, b.end_ms - b.start_ms);
+                give_ticket();   // a place in the press is free again
             } else if (record == 2) {
                 production_eof = 1;
                 production_end_ms = now_ms();
@@ -773,7 +795,6 @@ int main(int argc, char *argv[])
     if (stop_reason == STOP_DONE && reap_children(0))
         stop_reason = STOP_CHILD_FAILED;
 
-    alarm(0);
     double report_end_ms = production_end_ms > 0 ? production_end_ms : now_ms();
     if (policy.state == FAULT_RUNNING) fault_policy_stop(&policy);
 
@@ -798,6 +819,7 @@ int main(int argc, char *argv[])
 
     close(pipes[STAGE_PRESSING][0]);
     close(alarm_pipe[0]);
+    close(ticket_pipe[1]);
 
     // Final report based on actual simulation results.
     printf("\n============== OLIVE PRESS REPORT ==============\n");
@@ -848,6 +870,5 @@ int main(int argc, char *argv[])
     remove_fifos();
 
     return (stop_reason == STOP_DONE ||
-            stop_reason == STOP_TIME ||
             stop_reason == STOP_USER) ? 0 : 1;
 }

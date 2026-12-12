@@ -38,7 +38,7 @@ cleaning washing crushing malaxation pressing: %: src/%.o $(STAGE_LIB)
 
 # Supervisor process with system telemetry
 supervisor: src/supervisor.o src/utils.o src/config.o src/telemetry.o \
-            src/fault_policy.o src/managed_shutdown.o src/performance.o
+            src/faults.o src/managed_shutdown.o src/performance.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
 # Quality Control process with official alarm telemetry
@@ -63,12 +63,12 @@ test_performance: tests/test_performance.c src/performance.c src/performance.h s
 	$(CC) $(CFLAGS) -o $@ tests/test_performance.c src/performance.c $(LDLIBS)
 
 # OpenMP production summary test
-test_summary: tests/test_summary.c src/production_summary.c src/production_summary.h
-	$(CC) $(CFLAGS) $(OMPFLAGS) -o $@ tests/test_summary.c src/production_summary.c $(LDLIBS)
+test_summary: tests/test_summary.c src/performance.c src/performance.h
+	$(CC) $(CFLAGS) $(OMPFLAGS) -o $@ tests/test_summary.c src/performance.c $(LDLIBS)
 
 # Fault policy test
-test_fault_policy: tests/test_fault_policy.c src/fault_policy.c src/fault_policy.h src/common.h
-	$(CC) $(CFLAGS) -o $@ tests/test_fault_policy.c src/fault_policy.c $(LDLIBS)
+test_fault_policy: tests/test_fault_policy.c src/faults.c src/faults.h src/common.h
+	$(CC) $(CFLAGS) -o $@ tests/test_fault_policy.c src/faults.c $(LDLIBS)
 
 # Remaining olive quantity test
 test_remainder: tests/test_remainder.c $(SRC_COMMON) src/common.h src/stages.h src/utils.h
@@ -79,20 +79,19 @@ test_managed_shutdown: tests/test_managed_shutdown.c src/managed_shutdown.c src/
 	$(CC) $(CFLAGS) -o $@ tests/test_managed_shutdown.c src/managed_shutdown.c $(LDLIBS)
 
 # Fault handling demonstration
-demo_fault_handling: tests/demo_fault_handling.c src/fault_policy.c src/managed_shutdown.c src/fault_policy.h src/managed_shutdown.h src/common.h
-	$(CC) $(CFLAGS) -o $@ tests/demo_fault_handling.c src/fault_policy.c src/managed_shutdown.c $(LDLIBS)
+demo_fault_handling: tests/demo_fault_handling.c src/faults.c src/managed_shutdown.c src/faults.h src/managed_shutdown.h src/common.h
+	$(CC) $(CFLAGS) -o $@ tests/demo_fault_handling.c src/faults.c src/managed_shutdown.c $(LDLIBS)
 
 # Serial versus OpenMP benchmark
-benchmark_summary: tests/benchmark_summary.c src/production_summary.c src/production_summary.h
-	$(CC) $(CFLAGS) -O2 $(OMPFLAGS) -o $@ tests/benchmark_summary.c src/production_summary.c $(LDLIBS)
+benchmark_summary: tests/benchmark_summary.c src/performance.c src/performance.h
+	$(CC) $(CFLAGS) -O2 $(OMPFLAGS) -o $@ tests/benchmark_summary.c src/performance.c $(LDLIBS)
 
 # Header dependencies
 src/stage_runner.o src/reception.o: src/stage_runner.h src/stages.h src/config.h src/faults.h src/telemetry.h
 
 src/faults.o: src/faults.h
 src/config.o: src/config.h
-src/supervisor.o: src/config.h src/telemetry.h src/fault_policy.h src/managed_shutdown.h src/performance.h
-src/fault_policy.o: src/fault_policy.h
+src/supervisor.o: src/config.h src/telemetry.h src/faults.h src/managed_shutdown.h src/performance.h
 src/managed_shutdown.o: src/managed_shutdown.h
 src/telemetry.o: src/telemetry.h
 src/performance.o: src/performance.h

@@ -20,7 +20,7 @@
 // Supervisor requests a final QC drain only after every stage writer has exited.
 // QC acknowledges by closing its alarm pipe after forwarding all queued alarms.
 #define SIG_QC_DRAIN    SIGUSR2
-// the supervisor also uses SIGINT, SIGALRM and SIGCHLD, all children ignore SIGINT
+// the supervisor also uses SIGINT and SIGCHLD, all children ignore SIGINT
 
 typedef enum {
     STAGE_RECEPTION = 0,
@@ -38,7 +38,7 @@ typedef struct { float min, max; } FloatRange;
 // the values we read from the config file, the key name is next to each one
 typedef struct {
     int        num_containers;              // NUM_CONTAINERS
-    int        sim_duration_sec;            // SIM_DURATION_SEC, 0 means no limit
+    int        max_in_flight;               // MAX_IN_FLIGHT, batches inside the press at once
     int        max_alarms;                  // MAX_ALARMS
     float      fault_prob_pct;              // FAULT_PROB_PCT
     int        workers[NUM_STAGES];         // <STAGE>_WORKERS, 1 if missing

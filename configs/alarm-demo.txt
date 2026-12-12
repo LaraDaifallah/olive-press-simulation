@@ -6,7 +6,7 @@
 
 # ---- simulation control ----
 NUM_CONTAINERS      = 3
-SIM_DURATION_SEC    = 120       # 0 = run until all containers are empty
+MAX_IN_FLIGHT       = 8         # batches inside the press at once, the belt waits when full
 MAX_ALARMS          = 5         # shutdown after this many alarms
 FAULT_PROB_PCT = 20
 

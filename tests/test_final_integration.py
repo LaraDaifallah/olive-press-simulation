@@ -28,8 +28,7 @@ def run_case(name, hold_qc=False, faults=0, stubborn=False):
         (directory / 'gui').symlink_to(ROOT / 'test_dashboard')
         cfg = directory / 'run.txt'
         settings = ['NUM_CONTAINERS = 1', 'CONTAINER_KG = 25', 'CHUNK_KG = 10',
-                    f'FAULT_PROB_PCT = {faults}', 'MAX_ALARMS = 1',
-                    f'SIM_DURATION_SEC = {1 if stubborn else 0}']
+                    f'FAULT_PROB_PCT = {faults}', 'MAX_ALARMS = 1']
         for stage in ('RECEPTION', 'CLEANING', 'WASHING', 'CRUSHING', 'MALAXATION', 'PRESSING'):
             settings += [f'{stage}_TIME_MS = {100 if hold_qc else 20}', f'{stage}_WORKERS = 1']
         cfg.write_text('\n'.join(settings) + '\n')
@@ -47,11 +46,18 @@ def run_case(name, hold_qc=False, faults=0, stubborn=False):
         threading.Thread(target=collect, daemon=True).start()
         qc_pid = None
         qc_ready = paused = resumed = False
+        stopped_at = None
+        interrupted = False
         deadline = time.monotonic() + 15
         try:
             while True:
                 if time.monotonic() > deadline:
                     raise RuntimeError(f'{name}: test deadline expired')
+                if stubborn and stopped_at and not interrupted and \
+                        time.monotonic() > stopped_at + 1:
+                    # no time limit any more: the user presses Ctrl+C instead
+                    os.kill(process.pid, signal.SIGINT)
+                    interrupted = True
                 try:
                     line = messages.get(timeout=0.1)
                 except queue.Empty:
@@ -73,6 +79,7 @@ def run_case(name, hold_qc=False, faults=0, stubborn=False):
                 if stubborn and match:
                     # Stopped child cannot handle TERM; bounded KILL path must work.
                     os.kill(int(match.group(1)), signal.SIGSTOP)
+                    stopped_at = time.monotonic()
             code = process.wait(timeout=2)
             output = ''.join(lines)
             assert code == (1 if faults else 0), output

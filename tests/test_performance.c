@@ -67,10 +67,6 @@ int main(void)
     assert(performance_init(NULL, 0) == -1);
     assert(performance_init(&stats, NAN) == -1);
     assert(performance_record(NULL, &batch) == -1);
-    near(performance_speedup(10000, 2500), 4);
-    near(performance_speedup(2500, 10000), 0.25);
-    near(performance_speedup(10000, 0), 0);
-    near(performance_speedup(NAN, 1), 0);
     puts("Performance tests passed");
     return 0;
 }

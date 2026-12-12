@@ -27,7 +27,7 @@ typedef struct {
 // Keys that are not per-stage
 static const KeyDef global_keys[] = {
     { "NUM_CONTAINERS", T_INT, offsetof(Config, num_containers) },
-    { "SIM_DURATION_SEC", T_INT, offsetof(Config, sim_duration_sec) },
+    { "MAX_IN_FLIGHT", T_INT, offsetof(Config, max_in_flight) },
     { "MAX_ALARMS", T_INT, offsetof(Config, max_alarms) },
     { "FAULT_PROB_PCT", T_FLOAT, offsetof(Config, fault_prob_pct) },
     { "CONTAINER_KG", T_FLOAT_RANGE, offsetof(Config, container_kg) },
@@ -50,7 +50,7 @@ void config_defaults(Config *c)
     memset(c, 0, sizeof *c);
 
     c->num_containers = 3;
-    c->sim_duration_sec = 120;
+    c->max_in_flight = 8;
     c->max_alarms = 5;
     c->fault_prob_pct = 0;
 
@@ -197,6 +197,10 @@ static int check(const Config *c, const char *path)
         fprintf(stderr, "%s: NUM_CONTAINERS must be >= 0\n", path);
         ok = 0;
     }
+    if (c->max_in_flight < 1 || c->max_in_flight > 1000) {
+        fprintf(stderr, "%s: MAX_IN_FLIGHT must be 1..1000\n", path);
+        ok = 0;
+    }
     if (c->chunk_kg.min <= 0) {
         fprintf(stderr, "%s: CHUNK_KG must be > 0\n", path);
         ok = 0;
@@ -313,69 +317,4 @@ int load_config(const char *path, Config *cfg)
         return -1;
     balance_workers(cfg); // turns every "auto" into a number
     return check(cfg, path);
-}
-
-void config_print(const Config *c, FILE *out)
-{
-    fprintf(out, "NUM_CONTAINERS = %d\n", c->num_containers);
-    fprintf(out, "SIM_DURATION_SEC = %d\n", c->sim_duration_sec);
-    fprintf(out, "MAX_ALARMS = %d\n", c->max_alarms);
-    fprintf(out, "FAULT_PROB_PCT = %g\n", c->fault_prob_pct);
-    fprintf(out, "CONTAINER_KG = %g-%g\n", c->container_kg.min, c->container_kg.max);
-    fprintf(out, "CHUNK_KG = %g-%g\n", c->chunk_kg.min, c->chunk_kg.max);
-    for (int s = 0; s < NUM_STAGES; s++) {
-        fprintf(out, "%-10s time %d-%d ms, temp %g-%g C, pressure %g-%g bar, workers %d\n",
-                stage_prefix[s],
-                c->stage_time_ms[s].min, c->stage_time_ms[s].max,
-                c->temp_c[s].min, c->temp_c[s].max,
-                c->pressure_bar[s].min, c->pressure_bar[s].max,
-                c->workers[s]);
-    }
-    fprintf(out, "DEBRIS_PCT = %g-%g\n", c->debris_pct.min, c->debris_pct.max);
-    fprintf(out, "WASH_LOSS_PCT = %g-%g\n", c->wash_loss_pct.min, c->wash_loss_pct.max);
-    fprintf(out, "WATER_PER_KG = %g-%g\n", c->water_per_kg.min, c->water_per_kg.max);
-    fprintf(out, "OIL_PCT = %g-%g\n", c->oil_pct.min, c->oil_pct.max);
-    fprintf(out, "VEG_WATER_PCT = %g-%g\n", c->veg_water_pct.min, c->veg_water_pct.max);
-}
-
-// Predicts the run like a CPU pipeline:
-// total = fill (one batch through all stages) + (batches - 1) * bottleneck + swaps.
-double config_predict(const Config *c, FILE *out)
-{
-    double kg = (c->container_kg.min + c->container_kg.max) / 2.0;
-    double chunk = (c->chunk_kg.min + c->chunk_kg.max) / 2.0;
-    int per_container = (int) (kg / chunk);
-    if (per_container * chunk < kg)
-        per_container++; // last smaller chunk
-    int batches = c->num_containers * per_container;
-
-    double fill = 0, interval = 0;
-    int slow = 0;
-    for (int s = 0; s < NUM_STAGES; s++) {
-        double t = avg_ms(c->stage_time_ms[s]);
-        double per_batch = t / c->workers[s]; // k workers share the load
-        fill += t;
-        if (per_batch > interval) {
-            interval = per_batch;
-            slow = s;
-        }
-    }
-    double swaps = (c->num_containers > 1 ? c->num_containers - 1 : 0)
-                   * avg_ms(c->stage_time_ms[STAGE_RECEPTION]);
-    double total = batches > 0 ? fill + (batches - 1) * interval + swaps : 0;
-    double serial = batches * fill;
-
-    if (out != NULL) {
-        fprintf(out, "Prediction from the config (before running):\n");
-        fprintf(out, "  batches            ~%d  (%d containers x ~%d chunks)\n",
-                batches, c->num_containers, per_container);
-        fprintf(out, "  bottleneck         %s: %.0f ms per batch / %d worker(s) = %.0f ms\n",
-                stage_prefix[slow], avg_ms(c->stage_time_ms[slow]),
-                c->workers[slow], interval);
-        fprintf(out, "  fill time          %.1f s  (first batch out)\n", fill / 1000);
-        fprintf(out, "  then               one batch every ~%.0f ms\n", interval);
-        fprintf(out, "  total              ~%.1f s   (without pipeline: ~%.1f s, speedup ~%.1fx)\n",
-                total / 1000, serial / 1000, total > 0 ? serial / total : 0);
-    }
-    return total;
 }

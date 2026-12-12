@@ -1,198 +1,281 @@
-# Asoura - Intelligent Olive Press Simulation
+<div align="center">
 
-**ENCS4330: Real-Time Applications & Embedded Systems, Project 1**  
-Birzeit University - First Semester 2026/2027  
-Instructor: Dr. Hanna Bullata - Due November 25, 2026
+<img src="assets/Asoura.png" alt="Asoura logo" width="230">
 
-Asoura models an olive press using Linux processes, pipes, FIFOs, signals and an
-OpenGL dashboard. The actual application launches real stage programs and QC;
-test fixtures are separate and are never the default production executables.
+# Asoura 🫒 Intelligent Olive Press Simulation
 
-## Quick start on Ubuntu
+**From olive to liquid gold, one process at a time.**
+
+A Linux olive press where every machine is a real process: they talk through **pipes**, **FIFOs** and **signals**, while a live **OpenGL** dashboard watches the oil flow.
+
+![C](https://img.shields.io/badge/C-00599C?style=for-the-badge&logo=c&logoColor=white)
+![Linux](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)
+![OpenGL](https://img.shields.io/badge/OpenGL-5586A4?style=for-the-badge&logo=opengl&logoColor=white)
+![OpenMP](https://img.shields.io/badge/OpenMP-556B2F?style=for-the-badge)
+![IPC](https://img.shields.io/badge/IPC-pipes%20%7C%20FIFOs%20%7C%20signals-C9A227?style=for-the-badge)
+
+ENCS4330 Real-Time Applications & Embedded Systems · Project #1 · Birzeit University · Fall 2026/2027
+
+[How it works](#-how-it-works) · [Quick start](#-quick-start) · [The creative idea](#-the-creative-idea-a-cpu-pipeline-made-of-olives) · [Testing](#-testing) · [Team](#-team)
+
+</div>
+
+---
+
+## 🌿 What is Asoura?
+
+A real olive press works like an assembly line: olives come in on a belt, get cleaned, washed, crushed, mixed into paste and pressed into oil. **Asoura** rebuilds that line in Linux, where **each machine is its own process**:
+
+- 🏭 **11 processes** working at the same time: a Supervisor, 6 production stages (with extra workers on the slow ones), Quality Control and a live dashboard
+- 🔗 **Real IPC**: pipes move the olives, FIFOs carry sensor readings, signals ring the alarms
+- 🧪 **Random faults** in temperature, pressure and time, caught by Quality Control
+- 🛑 **Safe shutdown** in every situation: no zombies, no leftover processes, no leftover FIFOs
+- 📊 **Live OpenGL dashboard** with 7 tabs: Factory, Batches, Timing, Quality Control, Alarms, Production and System
+
+---
+
+## ⚙️ How it works
+
+```mermaid
+flowchart LR
+    S(["🧠 Supervisor"]) -. "fork + exec" .-> R
+    R["📦 Reception"] -->|pipe| C["🧹 Cleaning"]
+    C -->|pipe| W["💧 Washing"]
+    W -->|pipe| CR["⚙️ Crushing"]
+    CR -->|pipe| M["🌀 Malaxation ×2"]
+    M -->|pipe| P["🫒 Pressing ×2"]
+    P -->|"pipe: finished batches"| S
+    S -->|"🎟️ ticket pipe"| R
+    R -. "SIGUSR1/2: belt stop/resume" .-> C
+    R & C & W & CR & M & P -. "FIFO: readings" .-> Q["🔬 Quality Control"]
+    Q -->|"alarm pipe + signal"| S
+    Q -. "FIFO" .-> G["📊 OpenGL Dashboard"]
+```
+
+| Tool | Where we use it | Why this one |
+|---|---|---|
+| **Pipe** | Between neighbouring stages, Pressing → Supervisor, QC → Supervisor (alarms), Supervisor → Reception (tickets) | Fixed parent/child links, created before `fork` so every child inherits only its own ends |
+| **FIFO** | Stages → QC, QC → GUI, everyone → GUI (telemetry) | Many writers, one reader, opened by name |
+| **Signals** | `SIGINT` (Ctrl+C), `SIGCHLD` (a child died), `SIGUSR1/2` (belt and QC alarms), `SIGTERM`/`SIGKILL` (shutdown) | Short notifications. Handlers only set flags, the main loop makes the decisions |
+| **`poll()`** | Supervisor's main loop | Watches the alarm pipe and the finished-batch pipe at the same time |
+
+### 🫒 Life of one batch
+
+1. **Reception** takes a free 🎟️ ticket, then cuts 10–20 kg of olives from the current container
+2. Each stage processes the batch for a random time from the config, then sends it down its pipe and reports its readings to **QC** through a FIFO
+3. **QC** checks temperature, pressure and time against the allowed ranges. On a problem it sends an alarm to the Supervisor
+4. **Pressing** splits the paste into **oil**, vegetable water and pomace, then hands the batch to the Supervisor
+5. The Supervisor records latency and oil, and **gives the ticket back**, so Reception can load the next batch
+
+### 🛑 When does it stop?
+
+| Reason | How it is detected |
+|---|---|
+| ✅ All olives processed | EOF travels down the pipes: each stage finishes its work, then closes its own pipe |
+| ⌨️ Ctrl+C | `SIGINT` reaches only the Supervisor (children ignore it) |
+| 🚨 Too many quality alarms | Unique alarms reach `MAX_ALARMS` (duplicates are not counted twice) |
+| 💥 A process died | `SIGCHLD` + `waitpid(WNOHANG)` with a non-zero exit code |
+
+Then comes the shutdown: `SIGTERM` to every child → 2 s grace → `SIGKILL` for anyone left → reap all → remove the FIFOs → print the final report.
+
+---
+
+## 💡 The creative idea: a CPU pipeline made of olives
+
+The press is built like a **CPU instruction pipeline**: 6 stages, each working on a **different batch at the same time**.
+
+| CPU pipeline | Asoura |
+|---|---|
+| Instruction | Batch of olives |
+| Pipeline stage | Production process |
+| Stall | Belt stops between containers |
+| Drain | EOF moves stage by stage when the olives run out |
+| Bottleneck | Slowest stage, Malaxation (2–4 s) |
+
+**Theoretical speedup** for `k` stages and `n` batches: `(k × n) / (k + n − 1)`.
+With `k = 6` and `n ≈ 59`, that is **≈ 5.5×** faster than handling one batch at a time, and a normal run lands right around there.
+
+### 🎟️ Backpressure with tickets
+
+A pipe can hold hundreds of batches, so at first Reception emptied every container into the pipe within seconds, long before the stages could process them. Now the press works like a real one: it only takes olives when there is room.
+
+- The Supervisor gives Reception **`MAX_IN_FLIGHT` tickets** (8 by default, one per stage process)
+- Each batch costs one ticket. With no tickets left, Reception **blocks on `read()`** and the belt waits without using the CPU
+- Every finished batch gives one ticket back
+
+Result: more olives now really means a longer run (3 containers ≈ 1.5 min, 6 containers ≈ 2.5 min), and the containers empty at the actual production speed.
+
+### ⚖️ Extra workers only where they pay off
+
+Malaxation and Pressing are the slowest stages, so they each get **2 workers** that read from the same pipe. A `Batch` (128 bytes) is smaller than `PIPE_BUF`, so every read and write is **atomic** and each batch goes to exactly one worker. Worker counts come from the config (`<STAGE>_WORKERS`), and the Supervisor prints what it read on its first lines.
+
+---
+
+## 🚀 Quick start
 
 ```bash
+# 1. dependencies (Ubuntu / WSL)
 sudo apt update
-sudo apt install build-essential gdb python3 libglut-dev libgl1-mesa-dev libglu1-mesa-dev libpng-dev
+sudo apt install build-essential python3 libglut-dev libgl1-mesa-dev libglu1-mesa-dev libpng-dev
+
+# 2. build
 make all
+
+# 3. run (from the project root, so the GUI finds assets/Asoura.png)
 ./supervisor configs/normal.txt .
 ```
 
-Run from the project root so the GUI can find assets/Asoura.png. Only one instance
-should run at a time because FIFO paths are fixed. Normal completion leaves the
-final dashboard open for review; close it to return to the terminal.
+When the run ends, the dashboard stays open so you can review the results. Close its window to get the terminal back.
 
-| Configuration | Purpose |
-| --- | --- |
-| configs/normal.txt | Fault injection disabled; run until all containers drain |
-| configs/alarm-demo.txt | 20% fault probability per stage visit; five unique alarms trigger stop |
-| configs/default.txt | Original team defaults, including 5% injection and a 120-second limit |
+### 🎛️ Configurations
 
-```bash
-./supervisor configs/alarm-demo.txt .
+Everything is set in a text config, so **no recompiling is needed**:
+
+| File | What you will see |
+|---|---|
+| `configs/normal.txt` | A clean run without faults, until every olive is pressed |
+| `configs/alarm-demo.txt` | 20% fault chance per stage, so QC raises alarms and the press stops itself |
+| `configs/default.txt` | The team defaults, with a 5% fault chance |
+
+Want a longer run? Increase `NUM_CONTAINERS` or `CONTAINER_KG`. Every key is explained in [`configs/README.md`](configs/README.md).
+
+```text
+NUM_CONTAINERS      = 3        # containers of olives
+CONTAINER_KG        = 200-300  # random weight per container
+CHUNK_KG            = 10-20    # random batch size
+MAX_IN_FLIGHT       = 8        # batches inside the press at once
+MAX_ALARMS          = 5        # unique alarms before shutdown
+FAULT_PROB_PCT      = 0        # fault chance per stage visit
+MALAXATION_WORKERS  = 2        # extra workers on the bottleneck
 ```
 
-An early fault stop can correctly produce zero completed batches and zero oil.
-Quantities vary between runs because the simulation uses randomized ranges.
+---
 
-## Build the submission ZIP with Linux executables
+## 🧪 Testing
 
-Close other simulations, then run inside Ubuntu:
+```bash
+make test         # unit tests + 6 edge cases
+make regression   # the real press end to end (headless dashboard)
+```
+
+| # | Edge case | Handling | Test |
+|---|---|---|---|
+| 1 | Last chunk smaller than a full batch | 25 kg becomes 10 + 10 + 5, then no extra batch | `test_remainder` |
+| 2 | Batch 2 finishes before batch 1 | Totals and averages stay correct | `test_performance` |
+| 3 | Temperature, pressure and time faults at once | Each one is detected on its own | `test_faults` |
+| 4 | Duplicate alarm | Counted once (batch + stage + type) | `test_fault_policy` |
+| 5 | Several alarms behind one signal | Read every record, don't count signals | `demo_fault_handling` |
+| 6 | A child ignores `SIGTERM` | Escalated to `SIGKILL` and reaped | `test_managed_shutdown` |
+
+**Manual scenarios**, each one ends with no leftover processes and no FIFOs:
+
+| Scenario | How |
+|---|---|
+| Normal end | `./supervisor configs/normal.txt .` |
+| Alarm stop | `./supervisor configs/alarm-demo.txt .` |
+| User stop | Press **Ctrl+C** while it runs |
+| A stage crashes | From another terminal: `pkill -SEGV -x washing` |
+| A program is missing | Rename `crushing` and run, `exec` fails with code 127 |
+
+---
+
+## 📈 Performance & OpenMP
+
+| Metric | Formula |
+|---|---|
+| Latency | `end_ms − start_ms` of each finished batch |
+| Throughput | finished batches per minute |
+| Speedup | time with 1 thread / time with N threads (same code, same input) |
+
+The production summary uses `#pragma omp parallel for reduction(+:latency, oil)` with an **`if(n >= 5000)`** clause: small inputs stay on one thread, because starting threads costs more than the sum itself.
+
+| Records | Speedup with 2 threads |
+|---|---|
+| 100 | 1.0× (runs on one thread) |
+| 5,000 | ~1.1× |
+| 1,000,000 | ~2.2× |
+
+```bash
+make benchmark_summary
+OMP_NUM_THREADS=2 ./benchmark_summary 1000000
+```
+
+> 💡 **Lesson learned:** the press itself gets its parallelism from **processes** (pipeline parallelism, ≈ 5.5×). OpenMP threads only help when there is a **large amount of data** to sum (data parallelism). The right kind of parallelism depends on the problem.
+
+---
+
+## 📁 Project structure
+
+```text
+olive-press-simulation/
+├── src/
+│   ├── supervisor.c              🧠 starts, watches and stops everything
+│   ├── reception.c               📦 containers, belt and tickets
+│   ├── cleaning.c … pressing.c   🏭 one small main per stage
+│   ├── stage_runner.c, stages.c  shared stage loop and processing math
+│   ├── qc.c                      🔬 quality control
+│   ├── gui.c                     📊 OpenGL dashboard
+│   ├── faults.c                  fault injection, detection and alarm policy
+│   ├── performance.c             metrics + OpenMP summary
+│   ├── managed_shutdown.c        SIGTERM → grace → SIGKILL → reap
+│   ├── telemetry.c               live events for the dashboard
+│   └── config.c, utils.c         config parser and helpers
+├── configs/                      normal, alarm-demo, default
+├── tests/                        unit tests, edge cases, regression, benchmark
+├── docs/                         design notes and the project description
+├── scripts/                      submission packaging
+└── assets/Asoura.png             logo used by the dashboard
+```
+
+📚 Deeper notes: [Supervisor design](docs/supervisor.md) · [Stages](docs/stages.md) · [Team guide](docs/team-project-readme.md) · [Validation](docs/validation.md)
+
+---
+
+## 👩‍💻 Team
+
+| | Member | Part |
+|---|---|---|
+| 🧠 | **Lara Daifallah** | Supervisor, process lifecycle, IPC, integration and submission |
+| 🏭 | **Shatha Abualrub** | Config parser, stage processes, workers and belt synchronization |
+| 🚨 | **Safiya Salameh** | Faults, alarm policy, shutdown helper, performance and OpenMP |
+| 📊 | **Aroob Abu Ghosh** | Quality Control, OpenGL GUI and live visualization |
+
+---
+
+<details>
+<summary><b>📦 Building the submission package</b></summary>
+
+<br>
 
 ```bash
 python3 scripts/package_submission.py
 ```
 
-The script rebuilds all programs, runs unit tests and integrated regression,
-records fresh serial/OpenMP benchmark output, checks that the actual programs are
-Linux ELF executables, and writes a timestamped ZIP inside release/.
-
-**Submit that generated ZIP, not the source-only transfer ZIP.** It contains:
-
-- Supervisor, QC, OpenGL GUI and the six production executables.
-- The OpenMP benchmark executable.
-- C source, tests, configuration files, image asset, Makefile and documentation.
-- A validation log from the packaging run and a SHA-256 file manifest.
-
-The script stops on a failed build/check. It excludes .git, object files, caches
-and old release archives. Linux execute permissions are stored in the ZIP; if an
-extractor loses them, restore with:
+The script rebuilds everything, runs the unit tests, the regression and the benchmark, checks that the programs are Linux executables, and writes a timestamped ZIP with a validation log and a SHA-256 manifest into `release/`. If an extractor drops the execute permissions:
 
 ```bash
 chmod +x supervisor qc gui reception cleaning washing crushing malaxation pressing benchmark_summary
 ```
 
-The project lead should launch the extracted packaged copy before submitting it.
-The Linux executables require the appropriate runtime libraries on the target PC.
+</details>
 
-## Architecture
+<details>
+<summary><b>⚠️ Known limits</b></summary>
 
-```text
-Reception -> Cleaning -> Washing -> Crushing -> Malaxation -> Pressing
-     stage copies -> QC FIFO -> Quality Control
-     QC -> alarm pipe + notification signal -> Supervisor
-     QC snapshots + stage/system telemetry -> OpenGL GUI
-     Pressing completions -> Supervisor report
-```
+<br>
 
-Each stage is a process started by fork/exec. Multiple configured workers can
-operate on different batches. Reception signals all Cleaning workers about belt
-changes; the final container allows queued work to drain. Each process loads the
-configuration. The Supervisor owns process startup and FIFO lifecycle.
+- This is a simulation: readings come from random ranges, not real sensors, and a "normal reading" is not an oil-quality certificate.
+- Injected time faults change the reported time, they do not really stall a process.
+- Telemetry to the dashboard is best-effort, so if the GUI is slow some events can be dropped. Production never waits for the GUI.
+- FIFO paths are fixed, so run one simulation at a time.
+- No hard real-time guarantees, and no automatic repair or retry after a fault.
 
-Batch/AlarmMsg/GuiStatus use the existing common.h layouts. TelemetryEvent is an
-observational GUI message. PIPE_BUF protects suitable writes from interleaving;
-it does not promise one complete message per read. Signals notify, not count.
+</details>
 
-## Fault handling and final QC completion
+<div align="center">
 
-Stages generate normal readings and optionally inject temperature, pressure or
-reported-time anomalies. QC calls the shared detector for the completed stage.
-Supervisor applies one FaultPolicy: unique batch/stage/type alarms count toward
-MAX_ALARMS; duplicates do not count twice. Critical/invalid events request stop.
-Zero disables the count threshold; bounded alarm-history exhaustion still stops.
+<br>
 
-At normal Pressing EOF, Supervisor waits for every stage writer to exit, requests
-SIG_QC_DRAIN, continues receiving alarms and waits for QC's clean exit/alarm-pipe
-EOF. This provides a final-drain acknowledgement with a five-second deadline.
-Urgent stops do not wait for the normal-drain protocol.
+Made with 🫒 and lots of `fork()` at **Birzeit University**
 
-During shutdown, managed_shutdown is the sole reaper after normal event-loop
-reaping ends. It sends SIGTERM, waits, escalates survivors with SIGKILL and bounds
-the final reaping attempt. Already-reaped children retain their status. Supervisor
-closes owned descriptors and removes FIFOs after the final dashboard is closed.
-
-## Six focused edge cases
-
-| # | Case | Handling | Test |
-| --- | --- | --- | --- |
-| 1 | Last olive quantity is smaller than a full chunk | 25 kg becomes 10 + 10 + 5, then no batch | test_remainder |
-| 2 | Batch 2 finishes before Batch 1 | Accept completion order; correct totals/average | test_performance |
-| 3 | Temperature, pressure and time anomalies coincide | Detect all independently | test_faults |
-| 4 | Duplicate alarm | Count one unique batch/stage/type | test_fault_policy |
-| 5 | Multiple alarm records behind one signal | Read records instead of counting signals | demo_fault_handling |
-| 6 | Child ignores shutdown | Deadline, force termination and reaping | test_managed_shutdown |
-
-Ordinary input/overflow checks remain part of these modules, not a large list of
-extra presentation features. The normal input parser owns config validation.
-
-## Tests and supplied results
-
-```bash
-make test
-make regression
-```
-
-Safiya supplied successful Ubuntu output for the unit suite and these regressions:
-
-- Normal completion with matching QC/Supervisor batch counts.
-- QC backlog drained before normal shutdown.
-- Real injected fault reaching the Supervisor policy.
-- Unresponsive stage force-stopped and reaped.
-
-Regression uses actual stages, QC and Supervisor. Only its GUI is a headless test
-fixture that exits automatically; normal make run uses the real OpenGL dashboard.
-Keep assertions enabled in tests. See [validation.md](docs/validation.md) for the
-supplied terminal/GUI evidence and its limitations. Fresh release checks are saved
-inside the generated package; they are not claimed until that script is run.
-
-Normal-run terminal evidence: QC and Supervisor both reported 52 batches and
-108.05 kg oil; average latency matched after rounding; zero production children
-remained. A separate GUI run showed 49 batches/103.37 kg. Do not mix these runs.
-The alarm GUI demonstration showed 5/5 alarms and the expected early stop.
-
-## Performance and OpenMP
-
-Latency = end_ms - start_ms. Average latency includes completed batches only.
-Throughput = completed batches / elapsed milliseconds * 60000.
-Speedup = serial runtime / parallel runtime on the same input workload.
-Supervisor freezes production timing before QC drain/shutdown; teardown is excluded.
-
-The OpenMP reporting loop uses parallel for with reduction over latency/oil records.
-The benchmark uses identical synthetic data, warm-up, seven alternating-order runs,
-tolerance checks and median times. It is separate from pipeline operation.
-
-```bash
-make benchmark_summary
-OMP_NUM_THREADS=1 ./benchmark_summary 1000000
-OMP_NUM_THREADS=2 ./benchmark_summary 1000000
-OMP_NUM_THREADS=2 ./benchmark_summary 100
-```
-
-Earlier measurements were 1.892x for one million records at a requested two-thread
-limit and 0.089x for 100 records. These are preliminary reporting-computation
-results, not whole-pipeline speedup or measured actual team size. The packaging
-script records fresh results rather than fabricating an integrated speedup.
-
-## GUI
-
-Tabs cover Factory, Batches, Timing, Quality Control, Alarms, Production and System.
-Displays use QC snapshots and observed telemetry, not real physical sensors.
-Normal-reading percentage is not physical oil-quality certification. Best-effort
-telemetry can drop events and leave incomplete histories; the System tab exposes
-those diagnostics. Zero observed samples must not be interpreted as a normal reading.
-
-## Course resources and team
-
-The supplied rand/srand, fork/exec, args, pipe, FIFO, signal, OpenMP reduction/timing
-and GDB examples informed this implementation. Signal handlers set flags; normal
-control flow performs decisions. GCC -g supports the supplied debugging workflow.
-
-| Member | Main responsibility |
-| --- | --- |
-| Lara | Supervisor, process lifecycle, IPC and final submission |
-| Shatha | Config parser, stage processes, workers and conveyor synchronization |
-| Safiya | Faults, policy, shutdown helper, performance, OpenMP and focused tests |
-| Aroob | QC, GUI and live visualization |
-
-## Limits
-
-No automatic repair/retry, hung-process watchdog or quality-approval/discard
-transport is claimed. Reported-time injection is not a real execution-time stall.
-Alarm deduplication is not completion deduplication. Completed oil means simulated
-finished output. No hard real-time response or complete telemetry capture is claimed.
-Deadlines cannot guarantee instant reaping of a kernel-blocked process. The final
-dashboard wait is intentionally user-controlled, not part of production shutdown.
-
-The shared production clock remains CLOCK_REALTIME; shutdown/drain deadlines use
-CLOCK_MONOTONIC. Historical team notes describe earlier designs; this README,
-FINAL-FIXES.md and docs/validation.md describe the reviewed release copy.
+</div>

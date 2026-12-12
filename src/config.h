@@ -11,10 +11,4 @@ int load_config(const char *path, Config *cfg);
 // Fills *cfg with the default values only.
 void config_defaults(Config *cfg);
 
-// Prints every loaded value.
-void config_print(const Config *cfg, FILE *out);
-
-// Predicts the run from the config. Prints it (if out != NULL), returns total ms.
-double config_predict(const Config *cfg, FILE *out);
-
 #endif

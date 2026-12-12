@@ -5,7 +5,7 @@
  * batch production and live telemetry.
  *
  * Usage:
- * ./reception <config_file> <out_fd> <cleaning_pid> [more cleaning pids]
+ * ./reception <config_file> <out_fd> <ticket_fd> <cleaning_pid> [more cleaning pids]
  */
 
 #include <stdio.h>
@@ -41,16 +41,38 @@ static void tell_cleaning(int sig)
     }
 }
 
+// wait for a free place in the press before taking more olives
+static int wait_ticket(int fd)
+{
+    char t;
+
+    while (!stage_should_stop()) {
+
+        ssize_t n = read(fd, &t, 1);
+
+        if (n == 1)
+            return 1;       // got a ticket
+
+        if (n == 0)
+            return 0;       // supervisor closed the tickets
+
+        if (errno != EINTR)
+            return 0;       // real error
+    }
+
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
     Config cfg;
     Container cont;
     Batch b;
 
-    if (argc < 4) {
+    if (argc < 5) {
 
         fprintf(stderr,
-                "usage: %s <config_file> <out_fd> "
+                "usage: %s <config_file> <out_fd> <ticket_fd> "
                 "<cleaning_pid> [pid ...]\n",
                 argv[0]);
 
@@ -65,8 +87,9 @@ int main(int argc, char *argv[])
         return 1;
 
     int out_fd = atoi(argv[2]);
+    int ticket_fd = atoi(argv[3]);
 
-    for (int i = 3;
+    for (int i = 4;
          i < argc && num_cleaners < MAX_CLEANERS;
          i++) {
 
@@ -144,6 +167,10 @@ int main(int argc, char *argv[])
         /* Process batches while the container contains olives. */
         while (!stage_should_stop() &&
                cont.remaining_kg > 0.0f) {
+
+            // the belt waits here when the press is full
+            if (!wait_ticket(ticket_fd))
+                break;
 
             memset(&b, 0, sizeof b);
 
@@ -352,8 +379,6 @@ end:
 
     if (belt_running) {
 
-        belt_running = 0;
-
         telemetry_emit(
             EVENT_BELT_STOP,
             ME,
@@ -374,6 +399,7 @@ end:
     }
 
     close(out_fd);
+    close(ticket_fd);
 
     if (qc_fd != -1)
         close(qc_fd);

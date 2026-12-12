@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include "fault_policy.h"
+#include "faults.h"
 #include "managed_shutdown.h"
 
 static volatile sig_atomic_t alarm_notice;

@@ -41,7 +41,7 @@ Commits on `feature/supervisor`, in order:
 3. Starts **QC and GUI first** (they read the FIFOs).
 4. Starts the stages **from Pressing back to Cleaning**, then Reception (Reception needs Cleaning's PID for the belt signals). Slow stages get several workers (`<STAGE>_WORKERS`), all sharing the same pipes.
 5. Every child closes the pipe ends it does not use, so EOF can travel down the line.
-6. Starts `alarm(SIM_DURATION_SEC)`.
+6. Gives Reception `MAX_IN_FLIGHT` tickets on a ticket pipe. Reception needs one ticket per batch, and the Supervisor gives one back every time a batch leaves Pressing, so the belt only moves when the press has room.
 7. Main loop: reads finished batches from Pressing and reacts to signals.
 8. Stops for one of these reasons, then shuts down and prints the report:
 
@@ -49,7 +49,6 @@ Commits on `feature/supervisor`, in order:
 |---|---|
 | all olives processed | EOF from Pressing (Reception closed its pipe, the line drained) |
 | stopped by user | `SIGINT` (Ctrl+C). All children ignore `SIGINT` |
-| simulation time is over | `SIGALRM` |
 | too many quality alarms | `SIG_QC_ALARM` + `AlarmMsg` on the alarm pipe, unique alarms counted by the fault policy up to `MAX_ALARMS` |
 | a process died unexpectedly | `SIGCHLD` + `waitpid(-1, WNOHANG)`, exit code != 0 or killed by a signal |
 
@@ -115,7 +114,6 @@ make                                                        # build everything
 ./supervisor configs/normal.txt .                           # normal end: all olives processed
 ./supervisor configs/alarm-demo.txt .                       # many faults: QC alarms, stops after MAX_ALARMS
 ./supervisor configs/default.txt .                          # then press Ctrl+C
-./supervisor configs/default.txt . & sleep 3; kill -ALRM $!; wait   # time limit
 pkill -SEGV -x washing                                      # from a second terminal while it runs: a stage crashes
 ```
 

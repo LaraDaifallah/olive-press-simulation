@@ -50,7 +50,7 @@ We measure **latency**, **throughput** and **speedup**, and compare the measured
 | All stages → Quality Control | **FIFO** | Many writers, one reader; a `Batch` is < `PIPE_BUF` so each write is atomic |
 | Quality Control → Supervisor | **Signal + pipe** | Signal for urgency, pipe for the details |
 | Quality Control → GUI | **FIFO** | GUI can be a separate program |
-| Supervisor ↔ all | **Signals** (`SIGINT`, `SIGCHLD`, `SIGALRM`, `SIGTERM`) | Control and shutdown |
+| Supervisor ↔ all | **Signals** (`SIGINT`, `SIGCHLD`, `SIGTERM`) | Control and shutdown |
 
 ---
 
@@ -94,7 +94,6 @@ The Supervisor starts every process with `fork()` + `exec()` and passes:
 | `SIG_QC_ALARM` | `SIGUSR1` | QC → Supervisor | Alarm: read one `AlarmMsg` from the alarm pipe |
 | `SIG_SHUTDOWN` | `SIGTERM` | Supervisor → all | Exit cleanly |
 | – | `SIGINT` | User (Ctrl+C) → Supervisor | Stop the simulation |
-| – | `SIGALRM` | `alarm()` → Supervisor | `SIM_DURATION_SEC` is over |
 | – | `SIGCHLD` | Kernel → Supervisor | A child process died |
 
 > ⚠️ Ctrl+C sends `SIGINT` to **every** process in the terminal. All children must call `signal(SIGINT, SIG_IGN);` so only the Supervisor decides, then it sends `SIG_SHUTDOWN`.

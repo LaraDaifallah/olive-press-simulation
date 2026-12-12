@@ -23,12 +23,22 @@ int performance_record(PerformanceStats *stats, const Batch *batch);
 double performance_avg_latency_ms(const PerformanceStats *stats);
 double performance_throughput_per_min(const PerformanceStats *stats,
                                       double observed_ms);
-/* Returns zero if either runtime is invalid or nonpositive. */
-double performance_speedup(double sequential_ms, double parallel_ms);
 
 /* Updates only the four production/performance fields; preserves GUI states,
  * current batch IDs and alarms. Returns -1 if values cannot fit GuiStatus. */
 int performance_update_gui(const PerformanceStats *stats, double observed_ms,
                            GuiStatus *status);
 
+// production summary, serial and openmp versions
+// measured with benchmark_summary: below about 5000 records one thread wins
+#define SUMMARY_PARALLEL_MIN 5000
+
+/* Compact records for offline reporting: avoids retaining the full IPC Batch. */
+typedef struct { double latency_ms, oil_kg; } ProductionRecord;
+typedef struct { double latency_ms, oil_kg; } ProductionTotals;
+
+/* Records must contain finite, nonnegative values. Caller validates on capture.
+ * Both versions process exactly the same records. No random calls or sleeps. */
+ProductionTotals production_summary_serial(const ProductionRecord *rows, size_t n);
+ProductionTotals production_summary_parallel(const ProductionRecord *rows, size_t n);
 #endif

@@ -45,10 +45,6 @@ Reception is different: it has no `in_fd`. It makes batches from the containers 
 - Reception must always be 1 (two Receptions would count the olives twice). `load_config()` rejects anything else.
 - With several workers, batches can leave a stage **out of order**. This is normal; use `b.id` if order matters.
 
-## Extra: predicting the run
-
-`config_predict(&cfg, stdout)` prints the expected number of batches, the bottleneck stage and the run time, using the pipeline formula `fill time + (batches - 1) x bottleneck interval + container swaps`. It returns the total in ms, so it can be compared with the measured time in the final report. Measured runs were within about 20% of the prediction.
-
 ## Log words
 
 The stages print one line per event with `[Stage pid] ...`. Three words match the CPU pipeline idea from the README:
@@ -63,10 +59,9 @@ The stages print one line per event with `[Stage pid] ...`. Three words match th
 
 **Lara (Supervisor)**
 - Replace `default_config()` with `load_config(cfg_file, &cfg)` and link `src/config.o` into `supervisor`. If it returns -1, stop.
-- Fork **all** Cleaning workers before Reception, then pass every Cleaning pid to Reception: `./reception cfg out_fd pid1 pid2 ...`.
+- Fork **all** Cleaning workers before Reception, then pass every Cleaning pid to Reception: `./reception cfg out_fd ticket_fd pid1 pid2 ...`.
 - Workers of the same stage share the same pipe ends. Close every pipe end a process does not use, or EOF never arrives.
 - Create `FIFO_QC` before forking. A stage's `open(FIFO_QC, O_WRONLY)` waits until QC opens it for reading, so QC should be started together with the stages.
-- Optional: `config_predict(&cfg, stdout)` at start for the report.
 
 **Aroob (Quality Control)**
 - Each stage writes one `Batch` to `FIFO_QC` after it finishes a batch, so QC gets 6 copies of every batch (one per stage). The last finished stage is in `b.stage`.

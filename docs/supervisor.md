@@ -14,11 +14,11 @@ make run                                    # build everything and run with conf
 | # | Step | Code |
 |---|---|---|
 | 1 | Install signal handlers | `catch_signal()` |
-| 2 | Create the 6 pipes, the alarm pipe and the 2 FIFOs | `pipe()`, `make_fifo()` |
+| 2 | Create the 6 pipes, the alarm pipe and the 3 FIFOs | `pipe()`, `make_fifo()` |
 | 3 | Start QC and GUI | `start_child()` |
 | 4 | Start the stages from Pressing back to Cleaning, then Reception | `start_child()` |
 | 5 | Close every pipe end it does not use | `close_pipes_except()` |
-| 6 | Start the time limit | `alarm()` |
+| 6 | Give Reception its tickets (`MAX_IN_FLIGHT`) | `give_ticket()` |
 | 7 | Main loop: read finished batches, react to signals | `main()` |
 | 8 | Safe shutdown | `shutdown_children()`, `remove_fifos()` |
 | 9 | Final report | end of `main()` |
@@ -59,7 +59,6 @@ make run                                    # build everything and run with conf
 | Signal | From | Supervisor's reaction |
 |---|---|---|
 | `SIGINT` | Ctrl+C | stop: *stopped by user* |
-| `SIGALRM` | `alarm(SIM_DURATION_SEC)` | stop: *simulation time is over* |
 | `SIG_QC_ALARM` (`SIGUSR1`) | QC | read all `AlarmMsg` from the alarm pipe, count them; stop when `MAX_ALARMS` is reached |
 | `SIGCHLD` | kernel | `waitpid(WNOHANG)`; a child that exits with an error or is killed → stop: *a process died* |
 
@@ -101,7 +100,6 @@ All with the real programs (stages, QC and the OpenGL dashboard) after the merge
 | Normal end | `./supervisor configs/normal.txt .` | all olives processed (52 batches, 109.6 kg oil in 93 s), belt stopped and resumed between containers |
 | Faults and alarms | `./supervisor configs/alarm-demo.txt .` | QC catches the injected faults, the Supervisor stops after `MAX_ALARMS` |
 | Ctrl+C | press Ctrl+C while it runs | only the Supervisor reacts; every child stopped |
-| Time limit | `./supervisor configs/default.txt . & sleep 3; kill -ALRM $!; wait` | stops, report printed |
 | A stage crashes | from a second terminal: `pkill -SEGV -x washing` | detected via SIGCHLD, everyone stopped |
 | A program is missing | `mv crushing crushing.bak`, run, then `mv crushing.bak crushing` | `exec` fails (code 127), detected, stopped |
 
